@@ -521,6 +521,101 @@ bash "$ROOT/install.sh" --uninstall >/dev/null 2>&1
 [ ! -e "$HOME/.claude/skills/web-unlock" ] && [ -f "$HOME/.config/web-unlock/sites.json" ] \
   && pass "uninstall removes the skill copy and keeps the user's registry" || fail "uninstall"
 
+# ---------- marketplace package (agensi/ -> dist/agensi/web-unlock.zip) ----------
+echo "== marketplace package =="
+AG="$T/agensi"; mkdir -p "$AG"
+out=$(bash "$ROOT/scripts/build-agensi.sh" --out "$(wp "$AG/web-unlock.zip")" 2>&1); rc=$?
+[ $rc -eq 0 ] && [ -f "$AG/web-unlock.zip" ] && pass "build-agensi.sh builds the ZIP" || fail "build-agensi (rc=$rc)" "$out"
+out=$("$PY" - "$(wp "$AG/web-unlock.zip")" <<'PYEOF'
+import sys, zipfile
+z = zipfile.ZipFile(sys.argv[1])
+bad = []
+for n in z.namelist():
+    d = z.read(n)
+    if not n.endswith((".md", ".py", ".txt", ".json")) or b"\0" in d:
+        bad.append(n)
+    try:
+        d.decode("utf-8")
+    except UnicodeDecodeError:
+        bad.append(n)
+need = {"SKILL.md", "scripts/check_blocked.py", "scripts/fetch_page.py"}
+print("bad=%s missing=%s" % (",".join(bad) or "-", ",".join(sorted(need - set(z.namelist()))) or "-"))
+PYEOF
+)
+[ "$out" = "bad=- missing=-" ] && pass "ZIP holds only UTF-8 text files, with SKILL.md and both scripts" || fail "ZIP contents" "$out"
+# Each script alone in an empty folder, fed to the interpreter on stdin (how a marketplace agent runs it).
+ISO="$T/iso"; mkdir -p "$ISO/a" "$ISO/b"
+"$PY" -c "import sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); open(sys.argv[2],'wb').write(z.read('scripts/check_blocked.py')); open(sys.argv[3],'wb').write(z.read('scripts/fetch_page.py'))" \
+  "$(wp "$AG/web-unlock.zip")" "$(wp "$ISO/a/check_blocked.py")" "$(wp "$ISO/b/fetch_page.py")"
+mism=""
+for f in "$ROOT"/tests/samples/*; do
+  a=$("$NODE" "$SK/bin/blocked" "$f" 2>&1); ra=$?
+  b=$(cd "$ISO/a" && "$PY" - "$(wp "$f")" < check_blocked.py 2>&1); rb=$?
+  [ "$a" = "$b" ] && [ $ra -eq $rb ] || mism="$mism $(basename "$f")[$a | $b]"
+done
+[ -z "$mism" ] && pass "check_blocked.py run alone from stdin matches bin/blocked on every sample" || fail "check_blocked parity" "$mism"
+out=$(printf 'tiny' | (cd "$ISO/a" && "$PY" check_blocked.py - --expect-page)); rc=$?
+[ $rc -eq 2 ] && [[ "$out" == *suspiciously-short* ]] && pass "check_blocked.py reads stdin and honors --expect-page" || fail "check_blocked stdin" "$out"
+out=$(cd "$ISO/b" && "$PY" - "https://github.com/o/r/blob/main/a.py" --suggest < fetch_page.py); rc=$?
+[ $rc -eq 0 ] && [[ "$out" == *"raw.githubusercontent.com/o/r/main/a.py"* ]] && pass "fetch_page.py --suggest prints public routes with no network" || fail "fetch_page --suggest" "$out"
+out=$(cd "$ISO/b" && "$PY" - "https://www.linkedin.com/in/x" --suggest < fetch_page.py)
+[[ "$out" == *login-walled* ]] && pass "fetch_page.py --suggest says stop on login-walled sites" || fail "suggest login wall" "$out"
+export no_proxy="127.0.0.1,localhost${no_proxy:+,$no_proxy}" NO_PROXY="127.0.0.1,localhost${NO_PROXY:+,$NO_PROXY}"
+# Local server: a real page, a Cloudflare challenge (403) and a robots.txt that disallows /private.
+WWW="$T/www"; mkdir -p "$WWW"
+cp "$ROOT/tests/samples/ok-docs-page.html" "$WWW/ok.html"
+printf 'User-agent: *\nDisallow: /private\n' > "$WWW/robots.txt"
+"$PY" - "$(wp "$WWW")" "$(wp "$T/port")" > "$T/server.log" 2>&1 <<'PYEOF' &
+import http.server, os, sys
+root, portfile = sys.argv[1], sys.argv[2]
+class H(http.server.SimpleHTTPRequestHandler):
+    def __init__(self, *a, **k):
+        super().__init__(*a, directory=root, **k)
+    def log_message(self, *a):
+        pass
+    def do_GET(self):
+        if self.path.startswith("/gz"):
+            import gzip
+            body = gzip.compress(open(os.path.join(root, "ok.html"), "rb").read())
+            self.send_response(200); self.send_header("Content-Type", "text/html"); self.send_header("Content-Encoding", "gzip")
+            self.end_headers(); self.wfile.write(body)
+            return
+        if self.path.startswith("/cf"):
+            body = b"<html><head><title>Just a moment...</title></head><body>cf</body></html>"
+            self.send_response(403); self.send_header("Content-Type", "text/html"); self.end_headers(); self.wfile.write(body)
+            return
+        return super().do_GET()
+s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+with open(portfile + ".tmp", "w") as f:
+    f.write(str(s.server_address[1]))
+os.replace(portfile + ".tmp", portfile)
+s.serve_forever()
+PYEOF
+SRV=$!
+for _ in $(seq 1 50); do [ -s "$T/port" ] && break; sleep 0.1; done
+PORT=$(cat "$T/port" 2>/dev/null || true)
+if [ -n "$PORT" ]; then
+  out=$(cd "$ISO/b" && "$PY" - "http://127.0.0.1:$PORT/ok.html" -o "$(wp "$T/page.html")" --no-reader --no-archive < fetch_page.py); rc=$?
+  [ $rc -eq 0 ] && [[ "$out" == "OK direct "* ]] && [[ "$out" == *"robots: allowed"* ]] && cmp -s "$WWW/ok.html" "$T/page.html" \
+    && pass "fetch_page.py saves a real page to the file and reports robots" || fail "fetch_page OK (rc=$rc)" "$out"
+  out=$(cd "$ISO/b" && "$PY" - "http://127.0.0.1:$PORT/cf" -o "$(wp "$T/cf.html")" --no-reader --no-archive < fetch_page.py); rc=$?
+  [ $rc -eq 2 ] && [[ "$out" == "BLOCKED direct:http-403"* ]] && [[ "$out" == *"next: "* ]] && [ ! -e "$T/cf.html" ] \
+    && pass "fetch_page.py reports a challenge as BLOCKED, with next steps and no file" || fail "fetch_page BLOCKED (rc=$rc)" "$out"
+  out=$(cd "$ISO/b" && "$PY" - "http://127.0.0.1:$PORT/gz" -o "$(wp "$T/gz.html")" --no-reader --no-archive < fetch_page.py); rc=$?
+  [ $rc -eq 0 ] && cmp -s "$WWW/ok.html" "$T/gz.html" && pass "fetch_page.py un-gzips a compressed body before saving it" || fail "fetch_page gzip (rc=$rc)" "$out"
+  out=$(cd "$ISO/b" && "$PY" - "http://127.0.0.1:$PORT/private/x" -o "$(wp "$T/p.html")" --no-reader --no-archive < fetch_page.py)
+  [[ "$out" == *"robots: disallowed"* ]] && pass "fetch_page.py reports robots.txt disallow" || fail "robots disallow" "$out"
+else
+  fail "local test server did not start" "$(cat "$T/server.log")"
+fi
+kill $SRV 2>/dev/null; wait $SRV 2>/dev/null
+# The build refuses a package that carries a bypass flag, and leaves no ZIP behind.
+cp -R "$ROOT/agensi/web-unlock" "$T/agensi-bad"
+printf '\nRun scrapling with --solve-cloudflare.\n' >> "$T/agensi-bad/SKILL.md"
+out=$(bash "$ROOT/scripts/build-agensi.sh" --src "$(wp "$T/agensi-bad")" --out "$(wp "$T/bad.zip")" 2>&1); rc=$?
+[ $rc -ne 0 ] && [[ "$out" == *"Cloudflare bypass flag"* ]] && [ ! -e "$T/bad.zip" ] \
+  && pass "build-agensi.sh refuses a package with a bypass flag" || fail "build refuses (rc=$rc)" "$out"
+
 echo
 echo "$PASS passed, $FAIL failed"
 [ $FAIL -eq 0 ]
