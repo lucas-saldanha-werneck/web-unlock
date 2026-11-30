@@ -592,7 +592,7 @@ os.replace(portfile + ".tmp", portfile)
 s.serve_forever()
 PYEOF
 SRV=$!
-for _ in $(seq 1 50); do [ -s "$T/port" ] && break; sleep 0.1; done
+for _ in $(seq 1 300); do [ -s "$T/port" ] && break; sleep 0.1; done   # macOS runners can take seconds to start python
 PORT=$(cat "$T/port" 2>/dev/null || true)
 if [ -n "$PORT" ]; then
   out=$(cd "$ISO/b" && "$PY" - "http://127.0.0.1:$PORT/ok.html" -o "$(wp "$T/page.html")" --no-reader --no-archive < fetch_page.py); rc=$?
@@ -606,7 +606,7 @@ if [ -n "$PORT" ]; then
   out=$(cd "$ISO/b" && "$PY" - "http://127.0.0.1:$PORT/private/x" -o "$(wp "$T/p.html")" --no-reader --no-archive < fetch_page.py)
   [[ "$out" == *"robots: disallowed"* ]] && pass "fetch_page.py reports robots.txt disallow" || fail "robots disallow" "$out"
 else
-  fail "local test server did not start" "$(cat "$T/server.log")"
+  fail "local test server did not start" "alive=$(kill -0 $SRV 2>/dev/null && echo yes || echo no) log=$(cat "$T/server.log")"
 fi
 kill $SRV 2>/dev/null; wait $SRV 2>/dev/null
 # The build refuses a package that carries a bypass flag, and leaves no ZIP behind.
