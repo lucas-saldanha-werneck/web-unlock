@@ -64,6 +64,8 @@ As a plugin:
 /plugin install web-unlock@lucas-tools
 ```
 
+Skill only (any agent): `npx skills add lucas-saldanha-werneck/web-unlock`
+
 Or as a plain skill folder (copies to `~/.claude/skills/web-unlock` and seeds `~/.config/web-unlock/sites.json`):
 
 ```
