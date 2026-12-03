@@ -173,7 +173,7 @@ echo "WU-CHROME timeout"; exit 6' | rsh 2>&1)"; rc=$?
       echo "server $SRV | container ${s:-unreachable} | tunnel $t | cdp 127.0.0.1:$PORT | screen vnc://localhost:$VNC" ;;
     stop)
       tunnel_up && "${SSH_ARGV[@]}" -S "$SOCK" -O exit -- "$SRV" >/dev/null 2>&1 </dev/null
-      printf '%s\n' "D=$DQ" '$D stop web-unlock-chrome >/dev/null 2>&1; echo "WU-CHROME stopped"' | rsh 2>/dev/null | grep -q 'WU-CHROME stopped' \
+      printf '%s\n' "D=$DQ" '$D stop -t 20 web-unlock-chrome >/dev/null 2>&1; echo "WU-CHROME stopped"' | rsh 2>/dev/null | grep -q 'WU-CHROME stopped' \
         && echo "closed (container web-unlock-chrome on $SRV stopped, tunnel closed)" || { echo "FAILED: could not stop the container on $SRV"; exit 1; } ;;
     vnc-password)
       pw="$(printf '%s\n' "D=$DQ" '$D exec web-unlock-chrome cat /data/vnc/password' | rsh 2>/dev/null)"

@@ -497,6 +497,40 @@ else
 fi
 out=$(env PATH="$P" bash "$SK/bin/chrome-real.sh" bogus 2>&1); rc=$?
 [ $rc -eq 2 ] && pass "unknown subcommand -> usage, exit 2" || fail "bogus subcommand" "$out"
+# cdp.mjs must never close the last page: Chrome on Linux quits when its last tab closes (seen on a server, 03/12).
+mkdir -p "$T/fakepw/node_modules/playwright-core"
+echo 'module.exports = { chromium: { connectOverCDP: async () => { throw new Error("fake"); } } };' > "$T/fakepw/node_modules/playwright-core/index.js"
+cat > "$T/fakecdp.mjs" <<'JS'
+import http from 'node:http'; import fs from 'node:fs';
+const [portFile, logFile, kind] = process.argv.slice(2);
+const lists = {
+  one: [{ id: 'P1', type: 'page', url: 'about:blank' }, { id: 'S1', type: 'service_worker', url: 'https://x/sw.js' }],
+  two: [{ id: 'P1', type: 'page', url: 'about:blank' }, { id: 'P2', type: 'page', url: '' }],
+};
+const srv = http.createServer((q, r) => {
+  if (q.url === '/json/list') { r.end(JSON.stringify(lists[kind])); return; }
+  if (q.url.startsWith('/json/close/')) { fs.appendFileSync(logFile, q.url.slice(12) + '\n'); r.end('ok'); return; }
+  r.statusCode = 500; r.end('no');
+});
+srv.listen(0, '127.0.0.1', () => fs.writeFileSync(portFile, String(srv.address().port)));
+setTimeout(() => process.exit(0), 20000);
+JS
+for kind in one two; do
+  rm -f "$T/cdp-port" "$T/cdp-closed"; : > "$T/cdp-closed"
+  "$NODE" "$(wp "$T/fakecdp.mjs")" "$(wp "$T/cdp-port")" "$(wp "$T/cdp-closed")" "$kind" & fpid=$!
+  for _ in $(seq 1 50); do [ -s "$T/cdp-port" ] && break; sleep 0.1; done
+  (cd "$T" && env PATH="$P" PLAYWRIGHT_CORE_PATH="$(wp "$T/fakepw")/" "$NODE" "$SK/bin/cdp.mjs" https://a.example --port "$(cat "$T/cdp-port")" >/dev/null 2>&1)
+  kill $fpid 2>/dev/null; wait $fpid 2>/dev/null
+  closed="$(tr '\n' ' ' < "$T/cdp-closed")"
+  if [ "$kind" = one ]; then
+    [ -z "$closed" ] && pass "cdp.mjs keeps the only page open (a service worker is not a page)" || fail "cdp.mjs closed the last page" "$closed"
+  else
+    [ "$closed" = "P1 " ] && pass "cdp.mjs closes blank pages but never the last one" || fail "cdp.mjs blank pages" "closed: $closed"
+  fi
+done
+E="$SK/remote/chrome/entrypoint.sh"
+grep -q "trap 'stop_chrome; exit 0' TERM INT" "$E" && grep -q '/json/close/\$id' "$E" && [ "$(grep -c 'stop_chrome; exit 0' "$E")" = 2 ] \
+  && pass "server Chrome closes its tabs before TERM (on stop and when idle), so a fresh login is written to the profile" || fail "chrome graceful stop"
 out=$(cd "$T" && env PATH="$P" PLAYWRIGHT_CORE_PATH="$T/none/" "$NODE" "$SK/bin/cdp.mjs" https://a.example --port 1 2>&1); rc=$?
 { [ $rc -eq 3 ] || [ $rc -eq 4 ]; } && pass "cdp.mjs exits cleanly with no playwright or no Chrome (rc=$rc)" || fail "cdp.mjs" "$out"
 # cdp.mjs takes CHROME_REAL_PORT and PLAYWRIGHT_CORE_PATH from your env file too, like chrome-real.sh does

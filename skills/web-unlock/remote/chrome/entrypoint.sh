@@ -42,7 +42,16 @@ CHROME="$(command -v google-chrome-stable || command -v google-chrome || command
   --disable-renderer-backgrounding --disable-background-timer-throttling --window-size=1280,900 \
   --no-sandbox ${CHROME_PROXY:+--proxy-server="$CHROME_PROXY"} about:blank >/tmp/chrome.log 2>&1 &
 CPID=$!
-trap 'kill -TERM "$CPID" 2>/dev/null; wait "$CPID" 2>/dev/null; exit 0' TERM INT
+# Close Chrome the way a person would, so it writes its cookies (logins) to the profile first: a TERM right after a
+# login loses it. Closing every tab makes Chrome on Linux quit by itself; TERM only if it is still there after 8 s.
+stop_chrome() {
+  for id in $(curl -s -m 3 http://127.0.0.1:9222/json/list 2>/dev/null | grep -o '"id": *"[^"]*"' | sed 's/.*"\([^"]*\)"$/\1/'); do
+    curl -s -m 3 -o /dev/null "http://127.0.0.1:9222/json/close/$id" 2>/dev/null
+  done
+  for _ in $(seq 1 16); do kill -0 "$CPID" 2>/dev/null || break; sleep 0.5; done
+  kill -TERM "$CPID" 2>/dev/null; wait "$CPID" 2>/dev/null
+}
+trap 'stop_chrome; exit 0' TERM INT
 
 # Busy = an ESTABLISHED connection to 9223 (CDP) or 5900 (VNC) inside the container.
 busy() { awk 'FNR > 1 && $4 == "01" { n = split($2, a, ":"); p = toupper(a[n]); if (p == "2407" || p == "170C") f = 1 } END { exit !f }' /proc/net/tcp /proc/net/tcp6 2>/dev/null; }
@@ -53,7 +62,7 @@ while kill -0 "$CPID" 2>/dev/null; do
   if busy; then last="$now"
   elif [ $(( now - last )) -ge "$IDLE" ]; then
     echo "web-unlock-chrome: idle for ${IDLE}s, stopping" >&2
-    kill -TERM "$CPID" 2>/dev/null; wait "$CPID" 2>/dev/null; exit 0
+    stop_chrome; exit 0
   fi
 done
 exit 0

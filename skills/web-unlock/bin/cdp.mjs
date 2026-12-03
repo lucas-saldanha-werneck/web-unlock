@@ -59,7 +59,10 @@ if (!chromium) {
 // 1) close targets with no URL (they make connectOverCDP hang)
 try {
   const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-  for (const t of list) if (t.type === 'page' && (!t.url || t.url === 'about:blank') && list.length > 1) await fetch(`http://127.0.0.1:${port}/json/close/${t.id}`).catch(() => {});
+  // Count pages only, and always leave one: on Linux, Chrome quits when its last tab closes.
+  const pages = list.filter(t => t.type === 'page');
+  let left = pages.length;
+  for (const t of pages) if ((!t.url || t.url === 'about:blank') && left > 1) { await fetch(`http://127.0.0.1:${port}/json/close/${t.id}`).catch(() => {}); left--; }
 } catch (e) { console.error(`CDP is not answering on port ${port}: ${e.message}. Run chrome-real.sh start`); process.exit(4); }
 
 // 2) a new tab IN THE BACKGROUND (Target.createTarget background:true). ctx.newPage() would bring Chrome to the front.

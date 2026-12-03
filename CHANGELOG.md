@@ -19,6 +19,9 @@ All notable changes to this plugin. Versions follow `.claude-plugin/plugin.json`
 - `sites.json`: a `"via": "proxy"` field (read by `fetch.sh`, `lib/sites.py via <host>`); SKILL.md says how to
   merge it into an existing entry.
 - Tests: a fake ssh first on PATH, and every `WEB_UNLOCK_*` / `CHROME_REAL_*` variable cleared at the start.
+- Server Chrome: `cdp.mjs` never closes the last tab (Chrome on Linux quits when its last tab closes, so the first
+  `cdp.mjs` call stopped the server's Chrome), and the container closes Chrome's tabs before TERM, on stop and when
+  idle, so a login made just before `chrome-real.sh stop` is written to the profile.
 - Shared servers: both containers run with `--oom-score-adj 1000`, so if the server runs out of memory the kernel
   stops them before anything else on it, and `chrome-real.sh start` refuses to start the Chrome container when the
   server has less free memory than `WEB_UNLOCK_REMOTE_CHROME_MIN_MB` (1536).
