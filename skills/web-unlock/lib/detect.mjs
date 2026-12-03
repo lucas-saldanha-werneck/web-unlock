@@ -19,6 +19,8 @@ const STRONG = [
   // Other anti-bot vendors
   [/captcha-delivery\.com/i, 'datadome', 'datadome'],
   [/_pxAppId|px-captcha/i, 'perimeterx', 'perimeterx'],
+  // Vercel's bot check (linen.dev, cursor.directory through Lightpanda on a datacenter IP, 2026-12-03)
+  [/Vercel Security Checkpoint|(^|\n)\s*We(?:'|\u2019)re verifying your browser\s*($|\n)/i, 'vercel-checkpoint', 'vercel'],
   [/\bKPSDK\b/, 'kasada', 'kasada'],
   [/_Incapsula_Resource|Incapsula incident ID/i, 'incapsula', 'imperva'],
   [/Access Denied.{0,200}Reference #[0-9a-f.]+/is, 'akamai-block', 'akamai'],
