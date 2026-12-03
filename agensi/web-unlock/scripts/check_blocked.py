@@ -140,6 +140,9 @@ def detect(text, status=None, expect_page=False):
 
 
 def main(argv):
+    # A match can hold non-ASCII text (a Portuguese wall); Windows would print it in the ANSI code page when piped.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     if "-h" in argv or "--help" in argv:
         print(__doc__.strip())
         return 0
