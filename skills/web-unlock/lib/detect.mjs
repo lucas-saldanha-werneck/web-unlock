@@ -19,9 +19,13 @@ const STRONG = [
   // Other anti-bot vendors
   [/captcha-delivery\.com/i, 'datadome', 'datadome'],
   [/_pxAppId|px-captcha/i, 'perimeterx', 'perimeterx'],
+  // Vercel's bot check (linen.dev, cursor.directory through Lightpanda on a datacenter IP, 2026-12-03)
+  [/Vercel Security Checkpoint|(^|\n)\s*We(?:'|\u2019)re verifying your browser\s*($|\n)/i, 'vercel-checkpoint', 'vercel'],
   [/\bKPSDK\b/, 'kasada', 'kasada'],
   [/_Incapsula_Resource|Incapsula incident ID/i, 'incapsula', 'imperva'],
   [/Access Denied.{0,200}Reference #[0-9a-f.]+/is, 'akamai-block', 'akamai'],
+  // F5 BIG-IP ASM rejection, served with HTTP 200 (carioca.rio, alertario.rio.rj.gov.br from a datacenter IP, 2026-12-03)
+  [/The requested URL was rejected\. Please consult with your administrator|Your support ID is:\s*\d{6,}/i, 'f5-asm-block', 'f5'],
   // Site walls seen on large public sites (Mercado Libre / Mercado Livre, LinkedIn)
   [/Hubo un error accediendo a esta pagina/i, 'mercadolibre-error-wall', 'mercadolibre'],
   [/Por segurança, complete esta etapa/i, 'mercadolibre-captcha-wall', 'mercadolibre'],
