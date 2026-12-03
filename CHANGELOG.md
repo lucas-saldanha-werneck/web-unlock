@@ -9,6 +9,7 @@ All notable changes to this plugin. Versions follow `.claude-plugin/plugin.json`
 - The visible-window Scrapling rung is opt-in: it runs only with `WEB_UNLOCK_HEADFUL=1` (and a display), so a robot never opens a browser window on your screen unasked. When skipped, the BLOCKED line says `headed Scrapling (set WEB_UNLOCK_HEADFUL=1)`.
 - Detector: an r.jina.ai reply with an empty `Markdown Content:` (or its CAPTCHA warning on a thin body) is BLOCKED (`reader-empty-content`, `reader-captcha-warning`), not OK. Fixes a false OK on a header-only reply.
 - Detector: Vercel's "Security Checkpoint" page ("We're verifying your browser") is BLOCKED (`vercel-checkpoint`), not OK. Lightpanda returned it as a 129-byte page on two sites from a datacenter IP.
+- Detector: the F5 BIG-IP "Request Rejected ... Your support ID is" page is BLOCKED (`f5-asm-block`), even with HTTP 200.
 - Tests for the skip logic of the new rungs and for the detector change.
 
 ## 0.3.9 (2026-11-19)
