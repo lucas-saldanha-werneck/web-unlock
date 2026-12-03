@@ -62,6 +62,9 @@ STRONG = [
     (re.compile(r"Warning:\s*Target URL returned error\s*(?:4\d\d|5\d\d)", _I), "reader-target-error", "reader"),
     (re.compile(r"\"name\":\s*\"AbuseAlleviationError\"|Anonymous access to domain [a-z0-9.-]+ blocked", _I),
      "reader-anonymous-blocked", "reader"),
+    (re.compile(r"(?:^|\n)\s*AssertionFailureError: Failed to goto \S"
+                r"|\"name\":\s*\"AssertionFailureError\"[\s\S]{0,400}Failed to goto \S", _I),
+     "reader-navigation-error", "reader"),
     (re.compile(r"we do not support this site|This website is no longer supported", _I), "provider-refused", "provider"),
     (re.compile(r"<title>\s*Access Denied\s*</title>|<h1[^>]*>\s*Access Denied\s*</h1>", _I), "access-denied", "generic"),
     (re.compile(r"(?:^|\n)HTTP/[0-9.]+\s+(?:401|403|406|429|451|503)\b", _I), "http-blocked-status", "http"),
@@ -76,9 +79,18 @@ WIDGET = [
 ]
 SHORT_PAGE = re.compile(r"Too Many Requests|Rate limit exceeded|\bForbidden\b|Access Denied|Request blocked"
                         r"|Something went wrong|try again later|Service Unavailable", _I)
-PT_ERROR_WALL = re.compile(r"Ocorreu um erro\. Por favor, tente novamente", _I)
+PT_ERROR_WALL = re.compile(r"Ocorreu um erro\. Por favor, tente novamente"
+                           r"|ocorreu uma falha na utiliza[çc][ãa]o do servi[çc]o|tente novamente ou volte mais tarde", _I)
 MERCADOLIVRE = re.compile(r"mercado ?li[bv]re", _I)
 BLOCKED_STATUS = (401, 403, 406, 429, 451, 503)
+# A sign-in page URL: a path segment that is a login page name (/login, /signin, /accounts/login/, /auth,
+# /business/loginpage/, /p/ug-login-page/login.html). An article such as /how-to-login-to-x does not count.
+LOGIN_SEGMENT = re.compile(r"^(?:[a-z]+-)?(?:login|log-in|signin|sign-in|sign_in|loginpage)(?:-page)?(?:\.[a-z]+)?$|^auth$", _I)
+
+
+def is_login_url(u):
+    m = re.match(r"https?://[^/?#\s]+(/[^?#\s]*)?", u, _I)
+    return bool(m and m.group(1) and any(LOGIN_SEGMENT.search(seg) for seg in m.group(1).split("/")))
 
 
 def visible_text(t):
@@ -114,6 +126,14 @@ def detect(text, status=None, expect_page=False):
         if len(body) < 50:
             return {"blocked": True, "reason": "reader-empty-content", "vendor": "reader",
                     "match": "empty Markdown Content (%d chars)" % len(body)}
+        # Redirected to a sign-in page (Final URL /login?redirect_to=...): the login form, not the page.
+        # Not when the URL asked for was itself a sign-in page.
+        head = t[:jh.start(1)]
+        fu = re.search(r"(?:^|\n)Final URL:\s*(\S+)", head)
+        src = re.search(r"(?:^|\n)URL Source:\s*(\S+)", head)
+        if fu and is_login_url(fu.group(1)) and not (src and is_login_url(src.group(1))):
+            return {"blocked": True, "reason": "reader-login-redirect", "vendor": "reader",
+                    "match": ("Final URL: " + fu.group(1))[:80]}
     thin = len(vis) < 600 if vis is not None else len(t) < 2000
     if thin:
         for rx, reason, vendor in WIDGET:

@@ -43,6 +43,16 @@ out=$("$NODE" "$SK/bin/blocked" "$T/jina-empty.md" --expect-page); rc=$?
 [ $rc -eq 2 ] && [[ "$out" == *reader-empty-content* ]] && pass "r.jina.ai reply with an empty Markdown Content -> BLOCKED" || fail "jina empty" "$out"
 out=$("$NODE" "$SK/bin/blocked" "$ROOT/tests/samples/ok-jina-real-content.md" --expect-page); rc=$?
 [ $rc -eq 0 ] && pass "r.jina.ai reply with real content still passes" || fail "jina real content" "$out"
+# 2026-12-03 false OKs: the reader's browser error as the body, a Portuguese service error page, a login redirect.
+for pair in reader-navigation-error.txt:reader-navigation-error reader-navigation-error.json:reader-navigation-error \
+            pt-service-error-page.md:"error-wall (generic)" reader-login-redirect.md:reader-login-redirect; do
+  out=$("$NODE" "$SK/bin/blocked" "$ROOT/tests/samples/${pair%%:*}"); rc=$?
+  [ $rc -eq 2 ] && [[ "$out" == *"${pair#*:}"* ]] && pass "${pair%%:*} -> ${pair#*:}" || fail "${pair%%:*}" "$out"
+done
+for f in ok-jina-final-url-not-login.md ok-jina-login-page-requested.md ok-pt-prose-falha.md; do
+  out=$("$NODE" "$SK/bin/blocked" "$ROOT/tests/samples/$f" --expect-page); rc=$?
+  [ $rc -eq 0 ] && pass "$f passes with --expect-page" || fail "$f" "$out"
+done
 # Installed plugins live under ~/.claude; a {"type":"commonjs"} package.json above them must not break the detector.
 mkdir -p "$T/cjs/parent"
 printf '{"type":"commonjs"}\n' > "$T/cjs/package.json"

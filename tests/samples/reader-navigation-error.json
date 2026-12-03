@@ -1,0 +1,1 @@
+{"data":null,"code":422,"name":"AssertionFailureError","status":42206,"message":"Failed to goto https://example.test/: Error: page.goto: net::ERR_NAME_NOT_RESOLVED at https://example.test/","readableMessage":"AssertionFailureError: Failed to goto https://example.test/: Error: page.goto: net::ERR_NAME_NOT_RESOLVED at https://example.test/"}
