@@ -107,6 +107,41 @@ out=$(WEB_UNLOCK_NO_SCRAPLING=1 FAKE_L0_BODY="$CF" FAKE_JINA_BODY="$RTE" FAKE_SC
 [ $rc -eq 2 ] && pass "WEB_UNLOCK_NO_SCRAPLING=1 skips Scrapling" || fail "no-scrapling" "$out"
 rm -f "$SB/scrapling"
 
+# optional rungs (curl_cffi, Lightpanda, Moli, Obscura, headed Scrapling): each is skipped when its tool is missing
+# or switched off, and the BLOCKED line says so. The fakes print a good page; none of them touches the network.
+out=$(FAKE_L0_BODY="$CF" FAKE_JINA_BODY="$RTE" fetch https://blocked.example.com/opt); rc=$?
+[ $rc -eq 2 ] && [[ "$out" == *"skipped: "* ]] && [[ "$out" == *"curl_cffi ("* ]] && [[ "$out" == *"lightpanda (not installed"* ]] \
+  && [[ "$out" == *"moli (not installed"* ]] && [[ "$out" == *"obscura (not installed"* ]] && [[ "$out" == *"scrapling (not installed)"* ]] \
+  && pass "missing optional tools: each rung is skipped and named in the BLOCKED line" || fail "optional rungs skipped" "$out"
+out=$(WEB_UNLOCK_NO_CURL_CFFI=1 FAKE_L0_BODY="$CF" FAKE_JINA_BODY="$RTE" fetch https://blocked.example.com/opt)
+[[ "$out" == *"curl_cffi (WEB_UNLOCK_NO_CURL_CFFI=1)"* ]] && pass "WEB_UNLOCK_NO_CURL_CFFI=1 skips curl_cffi" || fail "no curl_cffi" "$out"
+for tool in lightpanda moli obscura; do
+  up=$(printf '%s' "$tool" | tr 'a-z' 'A-Z')
+  printf '#!/bin/sh\ncat "$FAKE_%s_BODY"\n' "$up" > "$SB/$tool"; chmod +x "$SB/$tool"
+  out=$(env "FAKE_${up}_BODY=$GOODMD" FAKE_L0_BODY="$CF" FAKE_JINA_BODY="$RTE" PATH="$P" bash "$SK/bin/fetch.sh" https://blocked.example.com/opt); rc=$?
+  [ $rc -eq 0 ] && [[ "$out" == "OK L1-$tool "* ]] && pass "$tool on PATH answers after the reader is blocked" || fail "L1 $tool" "$out"
+  out=$(env "WEB_UNLOCK_NO_$up=1" "FAKE_${up}_BODY=$GOODMD" FAKE_L0_BODY="$CF" FAKE_JINA_BODY="$RTE" PATH="$P" bash "$SK/bin/fetch.sh" https://blocked.example.com/opt); rc=$?
+  [ $rc -eq 2 ] && [[ "$out" == *"$tool (WEB_UNLOCK_NO_$up=1)"* ]] && pass "WEB_UNLOCK_NO_$up=1 skips $tool" || fail "no $tool" "$out"
+  mv "$SB/$tool" "$T/$tool.fake"
+  out=$(env "WEB_UNLOCK_$up=$T/$tool.fake" "FAKE_${up}_BODY=$GOODMD" FAKE_L0_BODY="$CF" FAKE_JINA_BODY="$RTE" PATH="$P" bash "$SK/bin/fetch.sh" https://blocked.example.com/opt); rc=$?
+  [ $rc -eq 0 ] && [[ "$out" == "OK L1-$tool "* ]] && pass "WEB_UNLOCK_$up points to the $tool binary" || fail "override $tool" "$out"
+done
+# headed Scrapling: the fake writes a page only when asked for a visible window (--no-headless)
+cat > "$SB/scrapling" <<'EOF'
+#!/usr/bin/env bash
+case " $* " in *" --no-headless "*) cp "$FAKE_SCRAPLING_BODY" "$4";; esac
+EOF
+chmod +x "$SB/scrapling"
+out=$(DISPLAY=:99 FAKE_L0_BODY="$CF" FAKE_JINA_BODY="$RTE" FAKE_SCRAPLING_BODY="$GOODMD" fetch https://blocked.example.com/h); rc=$?
+[ $rc -eq 0 ] && [[ "$out" == "OK L1-scrapling-headed "* ]] && pass "headless Scrapling blocked -> Scrapling with a visible window (display present)" || fail "headed" "$out"
+out=$(WEB_UNLOCK_NO_HEADFUL=1 DISPLAY=:99 FAKE_L0_BODY="$CF" FAKE_JINA_BODY="$RTE" FAKE_SCRAPLING_BODY="$GOODMD" fetch https://blocked.example.com/h); rc=$?
+[ $rc -eq 2 ] && [[ "$out" == *"scrapling-headed (WEB_UNLOCK_NO_HEADFUL=1)"* ]] && pass "WEB_UNLOCK_NO_HEADFUL=1 skips the visible-window rung" || fail "no headful" "$out"
+if [ "$(uname -s)" != Darwin ]; then
+  out=$(env -u DISPLAY -u WAYLAND_DISPLAY FAKE_L0_BODY="$CF" FAKE_JINA_BODY="$RTE" FAKE_SCRAPLING_BODY="$GOODMD" PATH="$P" bash "$SK/bin/fetch.sh" https://blocked.example.com/h); rc=$?
+  [ $rc -eq 2 ] && [[ "$out" == *"scrapling-headed (no display"* ]] && pass "no display -> the visible-window rung is skipped and says why" || fail "headed no display" "$out"
+fi
+rm -f "$SB/scrapling"
+
 out=$(FAKE_L0_BODY="$CF" FAKE_JINA_BODY="$RTE" fetch https://blocked.example.com/c); rc=$?
 [ $rc -eq 2 ] && [[ "$out" == *"L2 unavailable"* ]] && [[ "$out" == *"BLOCKED L1-jina"* ]] \
   && pass "all layers blocked, no route, no keys -> clear BLOCKED line, exit 2" || fail "L2 unavailable" "$out"

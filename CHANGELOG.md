@@ -2,6 +2,12 @@
 
 All notable changes to this plugin. Versions follow `.claude-plugin/plugin.json`.
 
+## 0.3.10 (2026-12-03)
+
+- `fetch.sh`: new optional rungs, chosen from a measured test (177 real sites, 2 rounds, 9 methods). L0 adds curl_cffi (Chrome TLS identity, when the python found can import it). L1 adds Lightpanda, Moli and Obscura (when installed) after r.jina.ai, and Scrapling with a visible window (only when a display exists) after headless Scrapling.
+- Every optional rung can be turned off with `WEB_UNLOCK_NO_<CURL_CFFI|OC|LIGHTPANDA|MOLI|OBSCURA|SCRAPLING|HEADFUL|FIRECRAWL>=1`; binaries come from `PATH` or `WEB_UNLOCK_LIGHTPANDA` / `WEB_UNLOCK_MOLI` / `WEB_UNLOCK_OBSCURA`. A BLOCKED line now ends with `| skipped: ...` naming each rung that did not run and why. About 60 s per optional rung when `timeout` or `gtimeout` exists (`WEB_UNLOCK_RUNG_TIMEOUT`).
+- Tests for the skip logic of the new rungs.
+
 ## 0.3.9 (2026-11-19)
 
 - Security: API keys (Exa, Serper, Jina, Bright Data) are passed to curl on stdin (`--config -`) instead of `-H` arguments, so they no longer show in the process list.

@@ -2,7 +2,7 @@
 name: web-unlock
 description: >-
   Second step of web access, for when a normal fetch or search failed or was not enough. Use when a page comes back blocked or empty ("Just a moment", "Verify you are human", 403/429, captcha, authwall, a JavaScript shell, r.jina.ai "Warning - Target URL returned error"), when the target is a site that needs the user's login, when a host is already listed in sites.json, when a real Chrome must be driven, or before concluding "it does not exist" or publishing a price list or search-based table. Also when the user says "the site blocked it", "log into the account on X", "force the read", "use the real Chrome". Not the first step: plain page reads and searches start with the normal tools (WebFetch, WebSearch, curl).
-version: "0.3.8"
+version: "0.3.10"
 metadata:
   author: Lucas Saldanha Werneck <lucas@2olhares.com>
   tags: [web, scraping, anti-bot, browser]
@@ -71,15 +71,22 @@ Existence or price questions (concluding "it does not exist", publishing a table
 ## P2. Read a public page the normal fetch could not read
 `bin/fetch.sh <url> [-o file] [--start L1]` runs the cascade itself and prints **one line**:
 `OK <layer> <file> <bytes>` or `BLOCKED <layer> <reason> | L2: ...`. The body never goes to the terminal. If
-plain curl already failed, pass `--start L1` (it tries r.jina.ai once more, then Scrapling and Firecrawl if
-installed).
+plain curl already failed, pass `--start L1` (it tries r.jina.ai once more, then the optional local engines,
+Scrapling and Firecrawl, whichever are installed). A BLOCKED line ends with `| skipped: ...`, naming each optional
+rung that did not run and why. Order: curl -> curl_cffi -> oc -> r.jina.ai -> Lightpanda -> Moli -> Obscura ->
+Scrapling headless -> Scrapling with a visible window -> Firecrawl -> L2. Measured 2026-12-03 on 155 reachable sites
+(177 real sites, 2 rounds): curl 65, curl_cffi 94, r.jina.ai 100, Lightpanda 93, Moli 97, Obscura 106, real Chrome 109,
+Scrapling headless 111. DataDome and Cloudflare WAF IP blocks fail every local rung: they go to L2.
 
 | | Layer | Tool |
 |---|---|---|
 | A | L0 http | `curl -s -o` with a browser user agent. Returns raw HTML |
+| A1 | L0 http, Chrome TLS (if `curl_cffi` imports) | Same request with `curl_cffi` (`impersonate="chrome"`), median 0.8 s. Skip with `WEB_UNLOCK_NO_CURL_CFFI=1` |
 | B0 | L1 render, first | `oc raw <url>` ([only-cli](https://github.com/only-cli/oc): `npm install -g --allow-scripts=koffi @only-cli/oc`; free, local, Chrome TLS identity). Exit 2 = no readable text (JavaScript-only page, challenge, wall): move on. `fetch.sh` tries it before r.jina.ai when it is installed. Tested 2026-11-09: read Indeed search results behind Cloudflare where r.jina.ai got the challenge page; fails on JavaScript-only pages |
 | B | L1 render | `r.jina.ai` (free, clean markdown; **"Warning: Target URL returned error NNN" is a block**, not content) |
+| B-lp | L1 local engines (if installed) | `lightpanda fetch --dump markdown` (it refuses any User-Agent containing "Mozilla", so none is sent; ~3 s, ~68 MB), `moli fetch` (~1.7 s, ~97 MB), `obscura fetch` (~4.2 s, ~94 MB). Binaries from `PATH` or `WEB_UNLOCK_LIGHTPANDA` / `_MOLI` / `_OBSCURA`; each off with `WEB_UNLOCK_NO_<NAME>=1` |
 | B1 | L1 stealth, local (if installed) | Scrapling: `scrapling extract fetch <url> <file.md> --solve-cloudflare`. Free and local, passes Cloudflare Turnstile and interstitials in HTTP mode with a spoofed TLS fingerprint. Try it **before** paid services. If it asks for a browser install, run `scrapling install --force` |
+| B1h | L1 stealth with a visible window (if installed, display needed) | Same Scrapling with `--no-headless`: a browser window opens for a few seconds and closes by itself. Passed Cloudflare Turnstile / Imperva on 7 of 13 sites where every other local method failed. macOS, or `DISPLAY` / `WAYLAND_DISPLAY` set; off with `WEB_UNLOCK_NO_HEADFUL=1` |
 | B2 | L1 render, paid (if installed) | `firecrawl scrape`. Uses credits; refuses some sites (LinkedIn) |
 | B3 | Local stealth browsers (if installed) | PinchTab, Camoufox or a patched Playwright, **headed**. Use when you need another fingerprint or the page needs clicks |
 | C | L2 unlock | the route from `sites.json` (a site-specific scraper or API), or Bright Data Web Unlocker (`BRIGHTDATA_API_KEY` + `BRIGHTDATA_UNLOCKER_ZONE`) |
