@@ -19,3 +19,13 @@ jobs:
         with:
           python-version: '3.12'
       - run: bash tests/run.sh
+  # Server mode against a real Docker (setup, DNS, firewall rules, Chrome container). Builds the images: slow.
+  docker-server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: bash tests/docker/server.sh
