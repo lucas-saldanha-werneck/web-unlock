@@ -2,6 +2,24 @@
 
 All notable changes to this plugin. Versions follow `.claude-plugin/plugin.json`.
 
+## 0.4.0 (2026-12-03)
+
+- Optional server mode, off unless `WEB_UNLOCK_REMOTE` or `WEB_UNLOCK_PROXY` is set (off = the same output as
+  0.3.10, checked byte for byte in the tests). `fetch.sh` runs passes: the L0-L1 ladder on your server over ssh,
+  then curl / curl_cffi / Scrapling through a proxy (`WEB_UNLOCK_REMOTE_PROXY` on the server or `WEB_UNLOCK_PROXY`
+  here, `WEB_UNLOCK_PROXY_LIMIT` per host and hour), then this computer (`WEB_UNLOCK_REMOTE_LOCAL`), then L2 here.
+  `WEB_UNLOCK_PASS_BUDGET` seconds per pass (30); only http(s) URLs; OK lines end with `via=...`; infrastructure
+  failures (ssh, timeout, busy server, cut transfer, proxy down) are `FAILED ... (infra)`, never BLOCKED.
+- The code travels with each call (a bundle on stdin with the URL and the proxy), ssh runs with `env -i`, and the
+  server-side runner forces `WEB_UNLOCK_ENV=/dev/null` and `WEB_UNLOCK_ROLE=runner`: no key leaves your computer.
+- New `bin/remote.sh` (`setup <server> [--docker] [--chrome]`, `status`, `test <url>`), `remote/runner.sh`, a
+  tools-only Docker image and a logged-in Chrome image (Chrome stable, Xvfb, VNC; CDP and VNC on the server's
+  127.0.0.1 only, ssh tunnel, stops after 15 min unused, `--memory=1500m`). Firewall rules are printed, never applied.
+- `chrome-real.sh`: `CHROME_REAL_REMOTE=1` runs the automation Chrome on the server; new `vnc-password`.
+- `sites.json`: a `"via": "proxy"` field (read by `fetch.sh`, `lib/sites.py via <host>`); SKILL.md says how to
+  merge it into an existing entry.
+- Tests: a fake ssh first on PATH, and every `WEB_UNLOCK_*` / `CHROME_REAL_*` variable cleared at the start.
+
 ## 0.3.10 (2026-12-03)
 
 - `fetch.sh`: new optional rungs, chosen from a measured test (177 real sites, 2 rounds, 9 methods). L0 adds curl_cffi (Chrome TLS identity, when the python found can import it). L1 adds Lightpanda, Moli and Obscura (when installed) after r.jina.ai, and Scrapling with a visible window (only when a display exists) after headless Scrapling.
