@@ -22,6 +22,11 @@
 #   chrome-real.sh status | stop
 # Env: CHROME_REAL_PORT (default 9223), CHROME_REAL_PROFILE (default ~/.chrome-automation-profile),
 #      CHROME_REAL_APP (macOS: path to a .app; Linux: path or name of the Chrome binary)
+# Optional, on your server: CHROME_REAL_REMOTE=1 runs this Chrome in the container "web-unlock-chrome" on the
+#      server in WEB_UNLOCK_REMOTE (made by bin/remote.sh setup <server> --docker --chrome) and opens an ssh tunnel,
+#      so 127.0.0.1:$CHROME_REAL_PORT here is that Chrome's CDP. Nothing changes for cdp.mjs. Extra commands:
+#      chrome-real.sh vnc-password (copies the server screen's VNC password to the clipboard).
+#      CHROME_REAL_VNC_PORT (default 5901): local port of the server screen (vnc://localhost:5901).
 # Then: node bin/cdp.mjs <url> --title  |  playwright connectOverCDP('http://127.0.0.1:9223')  |  agent-browser --cdp 9223 ...
 # Platforms: macOS and Linux. Windows is not supported by this script.
 set -uo pipefail
@@ -32,7 +37,8 @@ HERE="$(cd "$(dirname "$_self")" && pwd)"; SKILL="$(dirname "$HERE")"
 # shellcheck source=../lib/config.sh
 . "$SKILL/lib/config.sh"
 # Only the browser settings, not exported: Chrome must not inherit the API keys in the env file.
-wu_load_env local CHROME_REAL_PORT CHROME_REAL_PROFILE CHROME_REAL_APP
+wu_load_env local CHROME_REAL_PORT CHROME_REAL_PROFILE CHROME_REAL_APP CHROME_REAL_REMOTE CHROME_REAL_VNC_PORT \
+  WEB_UNLOCK_REMOTE WEB_UNLOCK_REMOTE_DOCKER
 OS="$(uname -s 2>/dev/null || echo unknown)"
 DST="${CHROME_REAL_PROFILE:-$HOME/.chrome-automation-profile}"
 PORT="${CHROME_REAL_PORT:-9223}"
@@ -101,6 +107,80 @@ launch() {
     nohup "$BIN" "${flags[@]}" >>"$LOG" 2>&1 &
   fi
 }
+
+# Optional: the same Chrome in a container on your server (CHROME_REAL_REMOTE=1). The container's CDP and VNC
+# listen only on the server's 127.0.0.1; an ssh tunnel brings them here. Logins stay in the server's volume.
+if [ "${CHROME_REAL_REMOTE:-}" = 1 ]; then
+  # shellcheck source=../lib/remote.sh
+  . "$SKILL/lib/remote.sh"
+  wu_remote_ok || { echo "FAILED: CHROME_REAL_REMOTE=1 needs WEB_UNLOCK_REMOTE (the server's ssh name) in $ENV_FILE"; exit 1; }
+  SRV="$WEB_UNLOCK_REMOTE"; VNC="${CHROME_REAL_VNC_PORT:-5901}"
+  SOCK="${TMPDIR:-/tmp}"; SOCK="${SOCK%/}/wu-cr-$PORT.sock"
+  DQ="$(wu_squote "${WEB_UNLOCK_REMOTE_DOCKER:-docker}")"
+  wu_ssh_argv
+  rsh() { "${SSH_ARGV[@]}" -- "$SRV" "sh -s"; }   # runs the script on stdin on the server
+  tunnel_up() { "${SSH_ARGV[@]}" -S "$SOCK" -O check -- "$SRV" >/dev/null 2>&1 </dev/null; }
+  cmd="${1:-status}"; shift || true
+  LOGIN=0; if [ "$cmd" = login ]; then LOGIN=1; cmd=start; set -- "${1:-https://accounts.google.com/}"; fi
+  case "$cmd" in
+    start)
+      URL=""; for a in "$@"; do case "$a" in
+        --fresh) echo "REFUSED: --fresh on the server deletes its logins. To start over, remove the volume yourself: docker rm -f web-unlock-chrome && docker volume rm web-unlock-chrome-profile, then remote.sh setup $SRV --docker --chrome"; exit 2;;
+        *) URL="$a";; esac; done
+      out="$(printf '%s\n' "D=$DQ" '
+s=$($D inspect -f "{{.State.Running}}" web-unlock-chrome 2>/dev/null) || { echo "WU-CHROME missing"; exit 3; }
+if [ "$s" != true ]; then $D start web-unlock-chrome >/dev/null 2>&1 || { echo "WU-CHROME start-failed"; exit 4; }; fi
+i=0
+while [ $i -lt 45 ]; do
+  if $D exec web-unlock-chrome curl -sf -o /dev/null http://127.0.0.1:9222/json/version 2>/dev/null; then echo "WU-CHROME ready"; exit 0; fi
+  r=$($D inspect -f "{{.State.Running}} {{.State.ExitCode}}" web-unlock-chrome 2>/dev/null)
+  case "$r" in false*) echo "WU-CHROME exited ${r#* }"; exit 5;; esac
+  sleep 1; i=$((i+1))
+done
+echo "WU-CHROME timeout"; exit 6' | rsh 2>&1)"; rc=$?
+      st="$(printf '%s\n' "$out" | sed -n 's/^WU-CHROME //p' | tail -n 1)"
+      case "$st" in
+        ready) ;;
+        missing) echo "FAILED: no container web-unlock-chrome on $SRV. Make it with: bin/remote.sh setup $SRV --docker --chrome"; exit 1;;
+        "exited 75") echo "FAILED remote-busy: the server's browser slot is taken (a fetch pass is running). Try again in a minute."; exit 1;;
+        "") echo "FAILED: cannot reach $SRV over ssh (exit $rc): $(printf '%s\n' "$out" | tail -n 1 | cut -c1-160)"; exit 1;;
+        *) echo "FAILED: the Chrome container on $SRV did not come up ($st). Logs: docker logs web-unlock-chrome"; exit 1;;
+      esac
+      if ! tunnel_up; then
+        if port_open; then echo "REFUSED: port $PORT is already used on this computer (the local automation Chrome?). Stop it or set CHROME_REAL_PORT."; exit 1; fi
+        "${SSH_ARGV[@]}" -M -S "$SOCK" -f -N -o ExitOnForwardFailure=yes \
+          -L "127.0.0.1:$PORT:127.0.0.1:9223" -L "127.0.0.1:$VNC:127.0.0.1:5901" -- "$SRV" </dev/null \
+          || { echo "FAILED: the ssh tunnel to $SRV did not open (ports $PORT and $VNC here must be free)"; exit 1; }
+      fi
+      for _ in $(seq 1 20); do port_open && break; sleep 0.5; done
+      port_open || { echo "FAILED: the tunnel is up but 127.0.0.1:$PORT does not answer"; exit 1; }
+      echo "OK automation Chrome (headed, on $SRV) | cdp http://127.0.0.1:$PORT | screen vnc://localhost:$VNC | stops after 15 min unused"
+      if [ "$LOGIN" = 1 ]; then
+        open_tab "$URL" false
+        if [ "$OS" = Darwin ]; then open "vnc://localhost:$VNC" 2>/dev/null || true; fi
+        echo "sign in on the server's screen (vnc://localhost:$VNC); its password: bin/chrome-real.sh vnc-password copies it to the clipboard"
+      elif [ -n "$URL" ]; then open_tab "$URL"; fi
+      echo "next: node $HERE/cdp.mjs <url> --title   |   connectOverCDP('http://127.0.0.1:$PORT')" ;;
+    status)
+      t="down"; tunnel_up && t="up"
+      s="$(printf '%s\n' "D=$DQ" '$D inspect -f "{{.State.Status}}" web-unlock-chrome 2>/dev/null || echo missing' | rsh 2>/dev/null | tail -n 1)"
+      echo "server $SRV | container ${s:-unreachable} | tunnel $t | cdp 127.0.0.1:$PORT | screen vnc://localhost:$VNC" ;;
+    stop)
+      tunnel_up && "${SSH_ARGV[@]}" -S "$SOCK" -O exit -- "$SRV" >/dev/null 2>&1 </dev/null
+      printf '%s\n' "D=$DQ" '$D stop web-unlock-chrome >/dev/null 2>&1; echo "WU-CHROME stopped"' | rsh 2>/dev/null | grep -q 'WU-CHROME stopped' \
+        && echo "closed (container web-unlock-chrome on $SRV stopped, tunnel closed)" || { echo "FAILED: could not stop the container on $SRV"; exit 1; } ;;
+    vnc-password)
+      pw="$(printf '%s\n' "D=$DQ" '$D exec web-unlock-chrome cat /data/vnc/password' | rsh 2>/dev/null)"
+      [ -n "$pw" ] || { echo "FAILED: no VNC password yet (start the container first: chrome-real.sh start)"; exit 1; }
+      for c in pbcopy wl-copy "xclip -selection clipboard" "xsel -b"; do
+        if command -v "${c%% *}" >/dev/null 2>&1; then printf '%s' "$pw" | $c && { echo "copied the VNC password to the clipboard"; exit 0; }; fi
+      done
+      echo "FAILED: no clipboard tool (pbcopy, wl-copy, xclip, xsel). Read it on the server: docker exec web-unlock-chrome cat /data/vnc/password"; exit 1 ;;
+    -h|--help) echo "usage: chrome-real.sh start [url] | login [url] | status | stop | vnc-password   (CHROME_REAL_REMOTE=1: on $SRV)" ;;
+    *) echo "usage: chrome-real.sh start [url] | login [url] | status | stop | vnc-password   (CHROME_REAL_REMOTE=1: on $SRV)"; exit 2 ;;
+  esac
+  exit 0
+fi
 
 cmd="${1:-status}"; shift || true
 LOGIN=0; if [ "$cmd" = login ]; then LOGIN=1; cmd=start; set -- "${1:-https://accounts.google.com/}"; fi

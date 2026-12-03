@@ -12,6 +12,8 @@
 # so every lookup uses the same folder.
 WEB_UNLOCK_HOME="${WEB_UNLOCK_HOME:-$HOME/.config/web-unlock}"
 ENV_FILE="${WEB_UNLOCK_ENV:-$WEB_UNLOCK_HOME/env}"
+# On a server running passes for another computer (remote/runner.sh), no settings or keys file is ever read.
+if [ "${WEB_UNLOCK_ROLE:-}" = runner ]; then ENV_FILE=/dev/null; fi
 
 # wu_load_env export|local [KEY ...]
 # Reads the env file in a subshell and takes its values for KEYs (default: every KEY=... line in the file).
@@ -32,7 +34,7 @@ wu_load_env() {
   while IFS= read -r line; do
     [ -n "$line" ] || continue
     k="${line%%=*}"
-    case "$k" in WEB_UNLOCK_HOME|WEB_UNLOCK_ENV|ENV_FILE|SKILL|HERE) continue;; esac
+    case "$k" in WEB_UNLOCK_HOME|WEB_UNLOCK_ENV|WEB_UNLOCK_ROLE|ENV_FILE|SKILL|HERE|_WU_*) continue;; esac
     [ -n "${!k+x}" ] && continue          # set by the caller: keep it
     eval "$line"
     [ "$mode" = export ] && export "${k?}"
