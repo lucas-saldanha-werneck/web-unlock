@@ -29,6 +29,8 @@ tail -n 40 "$W/setup.out"
 for c in web-unlock-runner web-unlock-chrome; do
   dns="$(docker inspect -f '{{json .HostConfig.Dns}}' "$c")"; caps="$(docker inspect -f '{{json .HostConfig.CapDrop}}' "$c")"
   [ "$dns" = '["1.1.1.1","8.8.8.8"]' ] && [[ "$caps" == *ALL* ]] && ok "$c: --dns 1.1.1.1 8.8.8.8 and --cap-drop ALL" || no "$c settings" "dns=$dns caps=$caps"
+  oom="$(docker inspect -f '{{.HostConfig.OomScoreAdj}}' "$c")"
+  [ "$oom" = 1000 ] && ok "$c: --oom-score-adj 1000" || no "$c oom-score-adj" "$oom"
 done
 
 checks() { # $1 label

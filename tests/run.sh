@@ -767,6 +767,15 @@ ssh_reset; ssh_mode canned 'canned_out="WU-CHROME missing
 "' 'canned_rc=3'
 out=$(env PATH="$P" CHROME_REAL_REMOTE=1 WEB_UNLOCK_REMOTE=testsrv bash "$SK/bin/chrome-real.sh" start 2>&1); rc=$?
 [ $rc -eq 1 ] && [[ "$out" == *"remote.sh setup testsrv --docker --chrome"* ]] && pass "remote Chrome missing -> tells how to make it" || fail "chrome remote missing (rc=$rc)" "$out"
+ssh_reset; ssh_mode canned 'canned_out="WU-CHROME low-memory 900
+"' 'canned_rc=7'
+out=$(env PATH="$P" CHROME_REAL_REMOTE=1 WEB_UNLOCK_REMOTE=testsrv bash "$SK/bin/chrome-real.sh" start 2>&1); rc=$?
+[ $rc -eq 1 ] && [[ "$out" == *"REFUSED low-memory"*"900 MB free"*"1536 MB"* ]] && grep -q 'MIN=1536' "$SSHLOG/stdin.1" && grep -q 'MemAvailable' "$SSHLOG/stdin.1" \
+  && pass "remote Chrome: refuses to start when the server has less free memory than Chrome needs" || fail "chrome low memory (rc=$rc)" "$out"
+ssh_reset; ssh_mode canned 'canned_out="WU-CHROME ready
+"'
+env PATH="$P" CHROME_REAL_REMOTE=1 WEB_UNLOCK_REMOTE=testsrv WEB_UNLOCK_REMOTE_CHROME_MIN_MB='1;x' CHROME_REAL_PORT=1 bash "$SK/bin/chrome-real.sh" start >/dev/null 2>&1
+grep -q 'MIN=1536' "$SSHLOG/stdin.1" && pass "WEB_UNLOCK_REMOTE_CHROME_MIN_MB that is not a number falls back to 1536" || fail "chrome min mb sanitize" "$(grep MIN= "$SSHLOG/stdin.1")"
 ssh_reset; ssh_mode canned 'canned_out="WU-CHROME ready
 "'
 out=$(env PATH="$P" CHROME_REAL_REMOTE=1 WEB_UNLOCK_REMOTE=testsrv CHROME_REAL_PORT=1 bash "$SK/bin/chrome-real.sh" start 2>&1); rc=$?
@@ -905,6 +914,7 @@ ssh_reset; ssh_mode canned 'canned_out="WU-NET 172.30.0.0/16 172.30.0.1
 "'
 env PATH="$P" bash "$SK/bin/remote.sh" setup testsrv --docker --chrome >/dev/null 2>&1
 E="$SK/remote/chrome/entrypoint.sh"
+[ "$(grep -c -- '--oom-score-adj 1000' "$SSHLOG/stdin.1")" = 2 ] && pass "runner and Chrome containers go first if the server runs out of memory (--oom-score-adj 1000)" || fail "oom-score-adj"
 [ "$(grep -c -- '--cap-drop ALL' "$SSHLOG/stdin.1")" = 2 ] && grep -q 'range=\$GW/32' "$E" && grep -q 'bind=\$IP' "$E" && grep -q -- '-listen "\$IP"' "$E" \
   && pass "Chrome container: --cap-drop ALL; CDP bound to the container's address and the gateway only; VNC bound too" || fail "chrome hardening"
 rm -f "$HOME/.fake-ssh" "$HOME/.fake-ssh-server"

@@ -127,8 +127,13 @@ if [ "${CHROME_REAL_REMOTE:-}" = 1 ]; then
       URL=""; for a in "$@"; do case "$a" in
         --fresh) echo "REFUSED: --fresh on the server deletes its logins. To start over, remove the volume yourself: docker rm -f web-unlock-chrome && docker volume rm web-unlock-chrome-profile, then remote.sh setup $SRV --docker --chrome"; exit 2;;
         *) URL="$a";; esac; done
-      out="$(printf '%s\n' "D=$DQ" '
+      MINMB="${WEB_UNLOCK_REMOTE_CHROME_MIN_MB:-1536}"; case "$MINMB" in ''|*[!0-9]*) MINMB=1536;; esac
+      out="$(printf '%s\n' "D=$DQ" "MIN=$MINMB" '
 s=$($D inspect -f "{{.State.Running}}" web-unlock-chrome 2>/dev/null) || { echo "WU-CHROME missing"; exit 3; }
+if [ "$s" != true ] && [ -r /proc/meminfo ]; then   # do not start Chrome if the server lacks room for it: the other services come first
+  av=$(awk "/^MemAvailable:/ {print int(\$2/1024)}" /proc/meminfo)
+  if [ -n "$av" ] && [ "$av" -lt "$MIN" ]; then echo "WU-CHROME low-memory $av"; exit 7; fi
+fi
 if [ "$s" != true ]; then $D start web-unlock-chrome >/dev/null 2>&1 || { echo "WU-CHROME start-failed"; exit 4; }; fi
 i=0
 while [ $i -lt 80 ]; do   # the container first waits up to 60 s for the browser slot (CHROME_LOCK_WAIT), then starts Chrome
@@ -142,6 +147,7 @@ echo "WU-CHROME timeout"; exit 6' | rsh 2>&1)"; rc=$?
       case "$st" in
         ready) ;;
         missing) echo "FAILED: no container web-unlock-chrome on $SRV. Make it with: bin/remote.sh setup $SRV --docker --chrome"; exit 1;;
+        low-memory*) echo "REFUSED low-memory: $SRV has ${st#low-memory } MB free and Chrome needs ${MINMB} MB (WEB_UNLOCK_REMOTE_CHROME_MIN_MB). The server's other services come first; try later or free memory there."; exit 1;;
         "exited 75") echo "FAILED remote-busy: the server's browser slot is taken (a fetch pass is running). Try again in a minute."; exit 1;;
         "") echo "FAILED: cannot reach $SRV over ssh (exit $rc): $(printf '%s\n' "$out" | tail -n 1 | cut -c1-160)"; exit 1;;
         *) echo "FAILED: the Chrome container on $SRV did not come up ($st). Logs: docker logs web-unlock-chrome"; exit 1;;

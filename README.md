@@ -153,6 +153,7 @@ the environment wins over the file. These settings reach this skill's scripts on
 | `WEB_UNLOCK_REMOTE_LOCAL` | `1` | `1` = after a real block on the server, try on this computer too; `0` = go to L2 |
 | `WEB_UNLOCK_PASS_BUDGET` | `30` | Seconds per pass. Only with the server or a proxy set |
 | `WEB_UNLOCK_REMOTE_DNS` | `1.1.1.1 8.8.8.8` | DNS servers of the containers `remote.sh setup --docker` makes (so the printed firewall rules cannot cut DNS) |
+| `WEB_UNLOCK_REMOTE_CHROME_MIN_MB` | `1536` | `chrome-real.sh start` on the server refuses to start the Chrome container when the server has less free memory (MemAvailable) than this, so the server's other services keep theirs |
 | `CHROME_REAL_REMOTE` | empty | `1` = `chrome-real.sh` runs the automation Chrome in a container on the server, through an ssh tunnel |
 | `CHROME_REAL_VNC_PORT` | `5901` | Local port of that Chrome's screen (VNC, same tunnel) |
 

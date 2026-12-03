@@ -19,6 +19,9 @@ All notable changes to this plugin. Versions follow `.claude-plugin/plugin.json`
 - `sites.json`: a `"via": "proxy"` field (read by `fetch.sh`, `lib/sites.py via <host>`); SKILL.md says how to
   merge it into an existing entry.
 - Tests: a fake ssh first on PATH, and every `WEB_UNLOCK_*` / `CHROME_REAL_*` variable cleared at the start.
+- Shared servers: both containers run with `--oom-score-adj 1000`, so if the server runs out of memory the kernel
+  stops them before anything else on it, and `chrome-real.sh start` refuses to start the Chrome container when the
+  server has less free memory than `WEB_UNLOCK_REMOTE_CHROME_MIN_MB` (1536).
 - Review fixes: the containers use public DNS servers (`WEB_UNLOCK_REMOTE_DNS`, default `1.1.1.1 8.8.8.8`) so
   the printed firewall rules cannot cut DNS, and the printed checks include DNS; inside a pass, no HTTP status and
   no detector verdict (DNS down, `node` missing, a proxy answering 407) is `FAILED ... (infra)`, not BLOCKED;

@@ -106,7 +106,7 @@ $D build -t web-unlock-runner:latest "$d/runner" || exit 1
 $D rm -f web-unlock-runner >/dev/null 2>&1
 $D run -d --name web-unlock-runner --network web-unlock-net --restart unless-stopped $DNSOPT \
   --memory=1g --memory-swap=1g --pids-limit 256 --shm-size=256m --tmpfs /tmp:size=256m \
-  --cap-drop ALL --security-opt no-new-privileges -v web-unlock-lock:/run/web-unlock \
+  --cap-drop ALL --security-opt no-new-privileges --oom-score-adj 1000 -v web-unlock-lock:/run/web-unlock \
   web-unlock-runner:latest >/dev/null || exit 1
 echo "WU-SETUP runner started"
 EOF
@@ -118,6 +118,7 @@ $D volume create web-unlock-chrome-profile >/dev/null || exit 1
 $D rm -f web-unlock-chrome >/dev/null 2>&1
 $D create --name web-unlock-chrome --network web-unlock-net --restart no $DNSOPT \
   --memory=1500m --memory-swap=1500m --pids-limit 512 --shm-size=512m --cap-drop ALL --security-opt no-new-privileges \
+  --oom-score-adj 1000 \
   -p 127.0.0.1:9223:9223 -p 127.0.0.1:5901:5900 \
   -v web-unlock-chrome-profile:/data -v web-unlock-lock:/run/web-unlock \
   -e CHROME_PROXY="$PX" web-unlock-chrome:latest >/dev/null || exit 1
