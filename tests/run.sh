@@ -868,8 +868,9 @@ printf '%s\n' "$*" >> "$FLOCK_LOG"
 exit "${FAKE_FLOCK_RC:-0}"
 EOF
 cat > "$T/fd9-lightpanda" <<'EOF'
-#!/bin/sh
-if { : >&9; } 2>/dev/null; then echo open > "$FD9_MARK"; else echo closed > "$FD9_MARK"; fi
+#!/usr/bin/env bash
+# probe in a subshell: dash (Ubuntu's sh) exits the whole script when a redirect on ':' fails
+if ( : >&9 ) 2>/dev/null; then echo open > "$FD9_MARK"; else echo closed > "$FD9_MARK"; fi
 cat "$FAKE_LIGHTPANDA_BODY"
 EOF
 chmod +x "$T/flockbin/flock" "$T/fd9-lightpanda"; : > "$T/flock.log"; rm -f "$T/fd9.mark"
