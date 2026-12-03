@@ -152,6 +152,7 @@ the environment wins over the file. These settings reach this skill's scripts on
 | `WEB_UNLOCK_PROXY_LIMIT` | `10` | Proxy passes per host per hour; past that pass 2 is skipped and the line says so |
 | `WEB_UNLOCK_REMOTE_LOCAL` | `1` | `1` = after a real block on the server, try on this computer too; `0` = go to L2 |
 | `WEB_UNLOCK_PASS_BUDGET` | `30` | Seconds per pass. Only with the server or a proxy set |
+| `WEB_UNLOCK_REMOTE_DNS` | `1.1.1.1 8.8.8.8` | DNS servers of the containers `remote.sh setup --docker` makes (so the printed firewall rules cannot cut DNS) |
 | `CHROME_REAL_REMOTE` | empty | `1` = `chrome-real.sh` runs the automation Chrome in a container on the server, through an ssh tunnel |
 | `CHROME_REAL_VNC_PORT` | `5901` | Local port of that Chrome's screen (VNC, same tunnel) |
 
@@ -185,20 +186,30 @@ URLs are fetched in this mode. The OK line gets one more field at the end: `via=
 `via=local` or `via=local+proxy`. Only an exit code 2 with a well-formed `BLOCKED` line from the server counts
 as a block. ssh failing, a timeout, a busy server, a cut transfer or a proxy that is down are **infrastructure
 failures**: they move on to the next pass, and if no pass reached the site the line is `FAILED ... (infra)`
-(exit 1), which never goes into `sites.json`.
+(exit 1), which never goes into `sites.json`. Inside a pass the same rule holds: a pass where no step got an
+HTTP status or a page to judge (DNS or network down on the server, `node` missing, a proxy answering `407`) ends
+`FAILED ... (infra)`, not `BLOCKED`.
+
+Worst case, a page that fails everywhere takes about 205 s: the server pass (budget + 10 s for ssh), the proxy
+pass (the same), the pass on this computer (budget + 5 s) and Bright Data (up to 90 s). With
+`WEB_UNLOCK_PASS_BUDGET=30` that is 40 + 40 + 35 + 90 s.
 
 How it talks to the server: plain ssh with the key you already use (`BatchMode=yes`, `ConnectTimeout=5`), no new
 port and no web service. Each call sends, on stdin, a ~35 KB bundle: `fetch.sh`, the detector, `config.sh`,
 `remote/runner.sh`, the URL and the proxy. The server writes it to a temp folder, runs it and deletes it, so it
 never runs an old version, and the URL never shows on a command line. ssh runs with a clean environment
 (`env -i`), and on the server the runner reads no settings file (`WEB_UNLOCK_ENV=/dev/null`,
-`WEB_UNLOCK_ROLE=runner`) and never calls another server. Browser rungs wait for one browser slot at a time
-(`flock`); no slot in time = `remote-busy`, an infrastructure failure.
+`WEB_UNLOCK_ROLE=runner`) and never calls another server. Browser rungs take one browser slot at a time
+(`flock`), waiting at most 10 s for it. While the slot is taken (the logged-in Chrome holds it as long as it runs)
+the pass skips only the browser rungs and says so (`skipped: lightpanda (browser slot busy on the server)`); curl,
+curl_cffi and r.jina.ai still run.
 
 **Setup.** `bin/remote.sh setup <server> --docker` builds an image with the tools only (curl_cffi, Scrapling and
 its browser, Lightpanda, Moli, Obscura when their downloads work, node) and starts `web-unlock-runner` with
 `--memory=1g --memory-swap=1g --pids-limit 256 --tmpfs /tmp:size=256m`, on its own network `web-unlock-net`
-(bridge `wu-br0`, containers cannot talk to each other). Without `--docker` it only prints what to install on
+(bridge `wu-br0`, containers cannot talk to each other). The containers resolve names through public DNS servers
+(`WEB_UNLOCK_REMOTE_DNS`, default `1.1.1.1 8.8.8.8`), not the server's own resolver, which on many clouds sits in a
+private range the firewall rules below block. Without `--docker` it only prints what to install on
 the server. `bin/remote.sh status` lists the tools, the memory, and each tool's exit IP, direct and through the
 proxy. `bin/remote.sh test <url> [--proxy]` runs one pass and prints its line.
 
@@ -210,9 +221,11 @@ proxy. `bin/remote.sh test <url> [--proxy]` runs one pass and prints its line.
   such protection.**
 - Each page is capped at 20 MB on the server (curl `--max-filesize`, a chunked read in curl_cffi, and `/tmp`
   limited to 256 MB in the container).
-- curl and curl_cffi get the proxy from the environment. Scrapling only takes `--proxy` on its command line, so a
-  password in `WEB_UNLOCK_REMOTE_PROXY` would show in the server's process list: prefer a proxy without one, or
-  one that allows the server by IP.
+- curl and curl_cffi get the proxy from the environment, never from a command line. Scrapling only takes `--proxy`
+  on its command line, so a password in the proxy shows in the process list of the machine that runs it: the
+  server for `WEB_UNLOCK_REMOTE_PROXY`, this computer for `WEB_UNLOCK_PROXY`. Prefer a proxy without a password,
+  or one that allows the server by IP. `remote.sh setup` never prints a proxy password, and `--chrome` refuses a
+  proxy with one (Chrome ignores it, and `docker inspect` would show it).
 
 **Logged-in Chrome on the server.** `bin/remote.sh setup <server> --docker --chrome` also builds
 `web-unlock-chrome`: Google Chrome stable (Chromium on non-x86_64 servers, where Google publishes no Linux
@@ -223,7 +236,9 @@ It goes out through `WEB_UNLOCK_REMOTE_PROXY` when set, runs with `--memory=1500
 with no CDP or VNC connection. It shares the one-browser slot with the runner. `chrome-real.sh login <url>` opens
 the page and the server's screen (`vnc://localhost:5901`); `chrome-real.sh vnc-password` copies the screen's
 password to your clipboard. Cookies from your own browser are never copied into it. Chrome runs with
-`--no-sandbox` there (its sandbox needs privileges the container does not get; the container is the boundary).
+`--no-sandbox` there (its sandbox needs privileges the container does not get; the container is the boundary,
+started with `--cap-drop ALL`). Inside it, CDP and VNC listen on the container's address only, and CDP accepts
+connections only from the network's gateway, where the published ports come from.
 
 ## Requirements
 
@@ -271,6 +286,11 @@ registry), the first-run seeding (created when missing, existing files byte-iden
 no crash on a read-only folder, seeded defaults behave like no folder), `chrome-real.sh` refusals, and
 `install.sh`.
 
+`tests/docker/server.sh` (CI, Ubuntu only; needs Docker, sudo and the network) runs `remote.sh setup --docker
+--chrome` against the machine's own Docker through an ssh stand-in, then checks DNS and a pass in the runner, that
+the runner cannot reach the Chrome container, CDP on `127.0.0.1:9223`, and the same after applying the printed
+firewall rules.
+
 ## Uninstall
 
 ```
@@ -282,7 +302,9 @@ yourself if you want. `rm -rf ~/.chrome-automation-profile` removes the automati
 
 ## Limits
 
-- Server mode was tested with a fake `ssh` only; it has not been run against a real server for this release.
+- Server mode is tested with a fake `ssh` in the suite. It was run once against a real Linux x86_64 server with
+  Docker (setup, firewall rules, a fetch through the runner); other distributions, arm64 and rootless Docker were
+  not tried.
 - The live checks were `fetch.sh` (L0 and r.jina.ai) and `search.sh` (free Exa MCP) on macOS against public
   pages. `chrome-real.sh start` and `cdp.mjs` against a real Chrome were not re-run for this release; on Linux
   they were never run.

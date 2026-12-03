@@ -19,6 +19,14 @@ All notable changes to this plugin. Versions follow `.claude-plugin/plugin.json`
 - `sites.json`: a `"via": "proxy"` field (read by `fetch.sh`, `lib/sites.py via <host>`); SKILL.md says how to
   merge it into an existing entry.
 - Tests: a fake ssh first on PATH, and every `WEB_UNLOCK_*` / `CHROME_REAL_*` variable cleared at the start.
+- Review fixes: the containers use public DNS servers (`WEB_UNLOCK_REMOTE_DNS`, default `1.1.1.1 8.8.8.8`) so
+  the printed firewall rules cannot cut DNS, and the printed checks include DNS; inside a pass, no HTTP status and
+  no detector verdict (DNS down, `node` missing, a proxy answering 407) is `FAILED ... (infra)`, not BLOCKED;
+  `--start L2` with server mode on is BLOCKED (exit 2) again; the local proxy pass keeps the proxy off command
+  lines; `setup` masks a proxy password and `--chrome` refuses a proxy with one; browser rungs close the lock's
+  descriptor, and a busy browser slot skips only the browser rungs (10 s wait) instead of failing the pass; the
+  Chrome container runs with `--cap-drop ALL`, CDP/VNC bound to its own address and CDP to the gateway only;
+  `remote.sh test -o` without a file no longer loops; proxy lines are printed only with a proxy, no ip6tables line.
 
 ## 0.3.10 (2026-12-03)
 

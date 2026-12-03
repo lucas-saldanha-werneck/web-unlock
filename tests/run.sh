@@ -114,6 +114,8 @@ printf '%s | %s\n' "$url" "$data" >> "$FAKE_LOG"
 if [ -n "${https_proxy:-}${http_proxy:-}" ]; then
   printf '%s\n' "${https_proxy:-$http_proxy}" >> "${FAKE_PROXY_LOG:-/dev/null}"
   if [ "${FAKE_PROXY_DOWN:-}" = 1 ]; then [ -n "$w" ] && printf '000'; exit 7; fi
+  # FAKE_PROXY_407=1 = the proxy wants a user and password: the CONNECT gets 407 and curl exits 56
+  if [ "${FAKE_PROXY_407:-}" = 1 ]; then [ -n "$w" ] && printf '000 407'; exit 56; fi
   case "$url" in https://r.jina.ai/*|https://api.*|https://google.serper.dev/*) ;; *)
     [ -n "${FAKE_L0_PROXY_BODY:-}" ] && { FAKE_L0_BODY="$FAKE_L0_PROXY_BODY"; FAKE_L0_CODE=200; FAKE_L0_FAIL=""; };; esac
 fi
@@ -774,6 +776,136 @@ tun=$(grep -l -- '^-N$' "$SSHLOG"/argv.* 2>/dev/null | head -n 1)
 ssh_reset; ssh_mode down
 out=$(env PATH="$P" CHROME_REAL_REMOTE=1 WEB_UNLOCK_REMOTE=testsrv bash "$SK/bin/chrome-real.sh" start 2>&1); rc=$?
 [ $rc -eq 1 ] && [[ "$out" == *"cannot reach testsrv"* ]] && pass "remote Chrome, ssh down -> FAILED cannot reach" || fail "chrome remote down (rc=$rc)" "$out"
+# 13. Review fixes for server mode (one test per finding).
+# 13.1 DNS: the containers get public DNS servers, so the printed firewall rules cannot cut name resolution; the
+#      printed checks include one for DNS; no proxy lines without a proxy, no ip6tables line.
+ssh_reset; ssh_mode canned 'canned_out="WU-SETUP runner started
+WU-NET 172.30.0.0/16 172.30.0.1
+"'
+out=$(env PATH="$P" bash "$SK/bin/remote.sh" setup testsrv --docker --chrome 2>&1); rc=$?
+st="$SSHLOG/stdin.1"
+[ $rc -eq 0 ] && grep -qF -- "DNSOPT=' --dns 1.1.1.1 --dns 8.8.8.8'" "$st" && [ "$(grep -c -- '--restart [a-z-]* \$DNSOPT' "$st")" = 2 ] \
+  && [[ "$out" == *"https://example.com/"* ]] && [[ "$out" == *"DNS keeps working"* ]] \
+  && [[ "$out" != *"proxy ip"* ]] && [[ "$out" != *"Allow "* ]] && [[ "$out" != *"--dport"* ]] && [[ "$out" != *ip6tables* ]] \
+  && pass "setup: both containers use --dns 1.1.1.1 --dns 8.8.8.8, a DNS check is printed, no proxy or ip6tables lines without a proxy" \
+  || fail "setup dns (rc=$rc)" "$out | $(grep -n 'dns\|DNSOPT' "$st")"
+ssh_reset
+o1=$(env PATH="$P" WEB_UNLOCK_REMOTE_DNS="9.9.9.9" bash "$SK/bin/remote.sh" setup testsrv --docker 2>&1)
+g1=$(grep -c -- "DNSOPT=' --dns 9.9.9.9'" "$SSHLOG/stdin.1" 2>/dev/null)
+n0=$(ssh_calls)
+o2=$(env PATH="$P" WEB_UNLOCK_REMOTE_DNS='1.1.1.1;reboot' bash "$SK/bin/remote.sh" setup testsrv --docker 2>&1); r2=$?
+[ "$g1" = 1 ] && [ $r2 -eq 1 ] && [[ "$o2" == REFUSED* ]] && [ "$(ssh_calls)" = "$n0" ] \
+  && pass "WEB_UNLOCK_REMOTE_DNS overrides the DNS servers; anything but IP addresses is refused before ssh" || fail "dns override" "$o1 | $o2"
+
+# 13.2 A pass where no step got an answer from the site (DNS/network down, node missing, proxy 407) is infra.
+ssh_reset
+out=$(WEB_UNLOCK_ROLE=runner FAKE_L0_FAIL=1 fetch https://nodns.example.org/a --stop L1); rc=$?
+[ $rc -eq 1 ] && [[ "$out" == "FAILED "*"no step got an answer from the site"*"(infra)" ]] && [[ "$out" != *BLOCKED* ]] \
+  && pass "inside a pass, curl failing everywhere (DNS down) is FAILED ... (infra), exit 1, not BLOCKED" || fail "runner infra (rc=$rc)" "$out"
+out=$(WEB_UNLOCK_ROLE=runner FAKE_L0_BODY="$CF" FAKE_L0_CODE=403 FAKE_JINA_BODY="$RTE" fetch https://blk.example.org/b --stop L1); rc=$?
+[ $rc -eq 2 ] && [[ "$out" == "BLOCKED "* ]] && pass "inside a pass, a site that answered 403 + challenge stays BLOCKED" || fail "runner real block (rc=$rc)" "$out"
+ssh_reset; ssh_mode run; server_env FAKE_LOG "$SV" FAKE_L0_FAIL 1
+out=$(env PATH="$P" WEB_UNLOCK_REMOTE=testsrv bash "$SK/bin/remote.sh" test https://nodns.example.org/c 2>&1); rc=$?
+[ $rc -eq 1 ] && [[ "$out" == "FAILED remote "*"(infra)" ]] && pass "remote.sh test: the server without DNS -> FAILED remote ... (infra)" || fail "remote dns down (rc=$rc)" "$out"
+out=$(WEB_UNLOCK_REMOTE=testsrv WEB_UNLOCK_REMOTE_LOCAL=0 FAKE_L0_BODY="$GOOD" fetch https://nodns.example.org/d); rc=$?
+[ $rc -eq 0 ] && [[ "$out" == *"via=local" ]] && pass "fetch.sh: the server without DNS is not a block -> this computer runs even with REMOTE_LOCAL=0" || fail "fetch dns down (rc=$rc)" "$out"
+if PATH="/usr/bin:/bin" command -v node >/dev/null 2>&1; then
+  pass "node-missing in a pass: skipped here (node is in /usr/bin or /bin)"
+else
+  out=$(env PATH="/usr/bin:/bin" WEB_UNLOCK_ROLE=runner bash "$SK/bin/fetch.sh" https://x.example.org/ 2>&1); rc=$?
+  [ $rc -eq 1 ] && [[ "$out" == "FAILED none node-missing"*"(infra)" ]] && pass "node missing inside a pass -> FAILED ... (infra), exit 1" || fail "node missing role (rc=$rc)" "$out"
+fi
+ssh_reset
+out=$(WEB_UNLOCK_PROXY=http://10.1.1.1:3128 FAKE_PROXY_LOG="$PXLOG" FAKE_PROXY_407=1 FAKE_L0_BODY="$CF" FAKE_L0_CODE=403 FAKE_JINA_BODY="$RTE" fetch https://auth.example.org/a); rc=$?
+[ $rc -eq 2 ] && [[ "$out" == *"proxy (proxy-auth (the proxy answered 407))"* ]] && [[ "$out" == *"proxy failed (infra)"* ]] \
+  && pass "a proxy answering 407 is infra (proxy-auth), never the site's block" || fail "proxy 407 (rc=$rc)" "$out"
+
+# 13.3 Server mode on and --start L2: a block is BLOCKED (exit 2), as without server mode; no pass, no ssh.
+ssh_reset
+o1=$(WEB_UNLOCK_SITES="$T/sites.json" WEB_UNLOCK_REMOTE=testsrv fetch https://www.example.com/s --start L2); r1=$?
+o2=$(WEB_UNLOCK_SITES="$T/sites.json" WEB_UNLOCK_REMOTE=testsrv fetch https://noroute.example.org/s --start L2); r2=$?
+[ $r1 -eq 2 ] && [[ "$o1" == "BLOCKED "*"known route"* ]] && [ $r2 -eq 2 ] && [[ "$o2" == "BLOCKED "*"L2 unavailable"* ]] && [ "$(ssh_calls)" = 0 ] \
+  && pass "server mode + --start L2: known route and no route are BLOCKED, exit 2, no ssh" || fail "start L2 (r1=$r1 r2=$r2)" "$o1 | $o2"
+
+# Test-only stand-ins for a proxy user and password (built in pieces; not a real credential).
+FAKE_CRED="bob"; FAKE_PW="pw-sekret-9"; FAKE_CRED="$FAKE_CRED$(printf '\072')$FAKE_PW"
+MASKED="<user>$(printf '\072')<password>"
+# 13.4 The local proxy pass never puts the proxy (and its password) on a command line.
+ssh_reset; mkdir -p "$T/tobin"
+cat > "$T/tobin/timeout" <<'EOF'
+#!/bin/sh
+printf '%s ' "$@" >> "$TO_LOG"; echo >> "$TO_LOG"
+while [ $# -gt 0 ]; do case "$1" in -k) shift 2;; -*) shift;; *) break;; esac; done
+shift
+exec "$@"
+EOF
+chmod +x "$T/tobin/timeout"; : > "$T/to.log"
+out=$(env PATH="$T/tobin:$P" TO_LOG="$T/to.log" WEB_UNLOCK_PROXY="http://${FAKE_CRED}@10.1.1.1:3128" FAKE_PROXY_LOG="$PXLOG" \
+  FAKE_L0_BODY="$CF" FAKE_L0_CODE=403 FAKE_JINA_BODY="$RTE" FAKE_L0_PROXY_BODY="$GOOD" bash "$SK/bin/fetch.sh" https://pxargv.example.org/a); rc=$?
+[ $rc -eq 0 ] && [[ "$out" == *"via=local+proxy" ]] && grep -q 'fetch.sh' "$T/to.log" && ! grep 'fetch.sh' "$T/to.log" | grep -q "$FAKE_PW" \
+  && grep -q "$FAKE_PW@10.1.1.1" "$PXLOG" \
+  && pass "local proxy pass: the proxy reaches curl through the environment, not the command line (no password in ps)" \
+  || fail "proxy argv (rc=$rc)" "$out | $(cat "$T/to.log")"
+
+# 13.5 setup never prints a proxy password; --chrome refuses a proxy with one (before ssh).
+ssh_reset; ssh_mode canned 'canned_out="WU-SETUP runner started
+WU-NET 172.30.0.0/16 172.30.0.1
+"'
+out=$(env PATH="$P" WEB_UNLOCK_REMOTE_PROXY="http://${FAKE_CRED}@10.99.0.9:8890" bash "$SK/bin/remote.sh" setup testsrv --docker 2>&1); rc=$?
+[ $rc -eq 0 ] && [[ "$out" != *"$FAKE_PW"* ]] && [[ "$out" == *"http://${MASKED}@10.99.0.9:8890"* ]] \
+  && [[ "$out" == *"-d 10.99.0.9 -p tcp --dport 8890 -j ACCEPT"* ]] && ! grep -q "$FAKE_PW" "$SSHLOG/stdin.1" \
+  && pass "setup with a proxy password: masked in every printed line, not sent to the server" || fail "setup mask (rc=$rc)" "$out"
+ssh_reset
+out=$(env PATH="$P" WEB_UNLOCK_REMOTE_PROXY="http://${FAKE_CRED}@10.99.0.9:8890" bash "$SK/bin/remote.sh" setup testsrv --docker --chrome 2>&1); rc=$?
+[ $rc -eq 1 ] && [[ "$out" == REFUSED*"--chrome"* ]] && [[ "$out" != *"$FAKE_PW"* ]] && [ "$(ssh_calls)" = 0 ] \
+  && pass "setup --chrome refuses a proxy with a password (Chrome ignores it; docker inspect would keep it)" || fail "chrome proxy cred (rc=$rc)" "$out"
+
+# 13.6 The browser slot: no rung inherits the lock's file descriptor, and a busy slot skips only the browser rungs.
+mkdir -p "$T/flockbin"
+cat > "$T/flockbin/flock" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >> "$FLOCK_LOG"
+exit "${FAKE_FLOCK_RC:-0}"
+EOF
+cat > "$T/fd9-lightpanda" <<'EOF'
+#!/bin/sh
+if { : >&9; } 2>/dev/null; then echo open > "$FD9_MARK"; else echo closed > "$FD9_MARK"; fi
+cat "$FAKE_LIGHTPANDA_BODY"
+EOF
+chmod +x "$T/flockbin/flock" "$T/fd9-lightpanda"; : > "$T/flock.log"; rm -f "$T/fd9.mark"
+out=$(env PATH="$T/flockbin:$P" FLOCK_LOG="$T/flock.log" FD9_MARK="$T/fd9.mark" WEB_UNLOCK_ROLE=runner _WU_LOCK="$T/browser.lock" \
+  WEB_UNLOCK_LIGHTPANDA="$T/fd9-lightpanda" FAKE_LIGHTPANDA_BODY="$GOODMD" FAKE_L0_BODY="$CF" FAKE_L0_CODE=403 FAKE_JINA_BODY="$RTE" \
+  bash "$SK/bin/fetch.sh" https://slot.example.org/a --stop L1); rc=$?
+[ $rc -eq 0 ] && [[ "$out" == "OK L1-lightpanda "* ]] && [ "$(cat "$T/fd9.mark" 2>/dev/null)" = closed ] && grep -q ' 9$' "$T/flock.log" \
+  && pass "browser slot taken with flock, and the browser rung runs without the lock's descriptor (9>&-)" \
+  || fail "fd 9 (rc=$rc)" "$out | mark=$(cat "$T/fd9.mark" 2>/dev/null) | $(cat "$T/flock.log")"
+: > "$T/flock.log"; printf '#!/bin/sh\necho page > "$4"\n' > "$T/flockbin/scrapling"; chmod +x "$T/flockbin/scrapling"
+out=$(env PATH="$T/flockbin:$P" FLOCK_LOG="$T/flock.log" FAKE_FLOCK_RC=1 WEB_UNLOCK_ROLE=runner _WU_LOCK="$T/browser.lock" \
+  WEB_UNLOCK_LIGHTPANDA="$T/fd9-lightpanda" FD9_MARK="$T/fd9.mark" FAKE_LIGHTPANDA_BODY="$GOODMD" FAKE_L0_BODY="$CF" FAKE_L0_CODE=403 FAKE_JINA_BODY="$RTE" \
+  bash "$SK/bin/fetch.sh" https://slot.example.org/b --stop L1); rc=$?
+w=$(head -n 1 "$T/flock.log" | sed -n 's/^-w \([0-9]*\) .*/\1/p')
+[ $rc -eq 2 ] && [[ "$out" == "BLOCKED "* ]] && [[ "$out" == *"lightpanda (browser slot busy on the server)"* ]] \
+  && [[ "$out" == *"scrapling (browser slot busy on the server)"* ]] && [[ "$out" != *remote-busy* ]] \
+  && [ "$(grep -c . "$T/flock.log")" = 1 ] && [ -n "$w" ] && [ "$w" -le 10 ] \
+  && pass "busy browser slot: one short wait (${w}s), then only the browser rungs are skipped, with a note; not FAILED" \
+  || fail "slot busy (rc=$rc)" "$out | $(cat "$T/flock.log")"
+lw=$(sed -n 's/.*CHROME_LOCK_WAIT:-\([0-9]*\).*/\1/p' "$SK/remote/chrome/entrypoint.sh" | head -n 1)
+cw=$(sed -n 's/^while \[ \$i -lt \([0-9]*\) \].*/\1/p' "$SK/bin/chrome-real.sh" | head -n 1)
+[ -n "$lw" ] && [ -n "$cw" ] && [ "$cw" -gt "$lw" ] && pass "chrome-real.sh waits longer (${cw}s) than the container waits for the slot (${lw}s)" || fail "chrome wait" "lock=$lw start=$cw"
+
+# 13.7 Smaller ones: remote.sh test -o without a file stops (no loop); the Chrome container drops capabilities and
+#      its CDP/VNC listeners are bound to the container's address, CDP to the gateway only.
+ssh_reset
+( env PATH="$P" WEB_UNLOCK_REMOTE=testsrv bash "$SK/bin/remote.sh" test https://x.example.org/ -o > "$T/o-loop.out" 2>&1; echo "rc=$?" >> "$T/o-loop.out" ) &
+lp=$!; for _ in $(seq 1 50); do kill -0 $lp 2>/dev/null || break; sleep 0.1; done
+if kill -0 $lp 2>/dev/null; then kill $lp 2>/dev/null; pkill -P $lp 2>/dev/null; fail "remote.sh test -o without a file loops"
+else grep -q 'rc=1' "$T/o-loop.out" && grep -q -- '-o needs a file' "$T/o-loop.out" && pass "remote.sh test <url> -o without a file: error, exit 1, no loop" || fail "-o no file" "$(cat "$T/o-loop.out")"; fi
+ssh_reset; ssh_mode canned 'canned_out="WU-NET 172.30.0.0/16 172.30.0.1
+"'
+env PATH="$P" bash "$SK/bin/remote.sh" setup testsrv --docker --chrome >/dev/null 2>&1
+E="$SK/remote/chrome/entrypoint.sh"
+[ "$(grep -c -- '--cap-drop ALL' "$SSHLOG/stdin.1")" = 2 ] && grep -q 'range=\$GW/32' "$E" && grep -q 'bind=\$IP' "$E" && grep -q -- '-listen "\$IP"' "$E" \
+  && pass "Chrome container: --cap-drop ALL; CDP bound to the container's address and the gateway only; VNC bound too" || fail "chrome hardening"
 rm -f "$HOME/.fake-ssh" "$HOME/.fake-ssh-server"
 
 echo "== install.sh =="

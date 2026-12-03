@@ -131,7 +131,7 @@ if [ "${CHROME_REAL_REMOTE:-}" = 1 ]; then
 s=$($D inspect -f "{{.State.Running}}" web-unlock-chrome 2>/dev/null) || { echo "WU-CHROME missing"; exit 3; }
 if [ "$s" != true ]; then $D start web-unlock-chrome >/dev/null 2>&1 || { echo "WU-CHROME start-failed"; exit 4; }; fi
 i=0
-while [ $i -lt 45 ]; do
+while [ $i -lt 80 ]; do   # the container first waits up to 60 s for the browser slot (CHROME_LOCK_WAIT), then starts Chrome
   if $D exec web-unlock-chrome curl -sf -o /dev/null http://127.0.0.1:9222/json/version 2>/dev/null; then echo "WU-CHROME ready"; exit 0; fi
   r=$($D inspect -f "{{.State.Running}} {{.State.ExitCode}}" web-unlock-chrome 2>/dev/null)
   case "$r" in false*) echo "WU-CHROME exited ${r#* }"; exit 5;; esac

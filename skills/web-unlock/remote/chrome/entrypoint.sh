@@ -24,8 +24,15 @@ rm -f /tmp/.X99-lock /data/profile/SingletonLock /data/profile/SingletonSocket /
 Xvfb :99 -screen 0 1280x900x24 -nolisten tcp >/tmp/xvfb.log 2>&1 &
 export DISPLAY=:99
 for _ in $(seq 1 50); do [ -e /tmp/.X11-unix/X99 ] && break; sleep 0.1; done
-x11vnc -display :99 -rfbport 5900 -forever -shared -passwdfile /data/vnc/password -quiet -noxdamage >/tmp/x11vnc.log 2>&1 &
-socat TCP-LISTEN:9223,fork,reuseaddr TCP:127.0.0.1:9222 >/tmp/socat.log 2>&1 &
+# The published ports reach the container from the network's gateway (the server side of the bridge). CDP and VNC
+# listen on the container's own address only, and CDP accepts connections from the gateway only.
+IP="$(hostname -i 2>/dev/null | awk '{print $1}')"
+case "$IP" in 127.*|*[!0-9.]*|"") IP="";; esac   # IPv4 of eth0 only; else listen as before
+g="$(awk '$2 == "00000000" && $1 != "lo" { print $3; exit }' /proc/net/route 2>/dev/null)"; GW=""
+case "$g" in [0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f])
+  GW="$((16#${g:6:2})).$((16#${g:4:2})).$((16#${g:2:2})).$((16#${g:0:2}))";; esac
+x11vnc -display :99 -rfbport 5900 ${IP:+-listen "$IP"} -forever -shared -passwdfile /data/vnc/password -quiet -noxdamage >/tmp/x11vnc.log 2>&1 &
+socat "TCP-LISTEN:9223,fork,reuseaddr${IP:+,bind=$IP}${GW:+,range=$GW/32}" TCP:127.0.0.1:9222 >/tmp/socat.log 2>&1 &
 
 CHROME="$(command -v google-chrome-stable || command -v google-chrome || command -v chromium || true)"
 [ -n "$CHROME" ] || { echo "web-unlock-chrome: no Chrome or Chromium in the image" >&2; exit 1; }

@@ -43,7 +43,11 @@ while [ $# -gt 0 ]; do case "$1" in
 wu_load_env export
 SITES="$(wu_sites)"
 PY="$(command -v python3 || command -v python || true)"
-command -v node >/dev/null || { echo "BLOCKED none node-missing | fetch.sh needs node on PATH for the block detector"; exit 2; }
+if ! command -v node >/dev/null; then
+  # Server mode (or a pass of it): a missing tool is the machine's fault, not the site's.
+  if [ -n "${WEB_UNLOCK_ROLE:-}${WEB_UNLOCK_REMOTE:-}${WEB_UNLOCK_PROXY:-}" ]; then echo "FAILED none node-missing: fetch.sh needs node on PATH for the block detector (infra)"; exit 1; fi
+  echo "BLOCKED none node-missing | fetch.sh needs node on PATH for the block detector"; exit 2
+fi
 # Server mode. ROLE is empty for you; "runner" on a server running a pass for you; "pass" for a pass this script
 # starts on this computer. The _WU_* values are set only by those passes, never by you.
 ROLE="${WEB_UNLOCK_ROLE:-}"
@@ -92,9 +96,10 @@ RUNG_TIMEOUT="${WEB_UNLOCK_RUNG_TIMEOUT:-60}"
 opt_bin() { # $1 binary name, $2 override from env -> prints the path if usable
   if [ -n "$2" ]; then [ -x "$2" ] && printf '%s' "$2"; else command -v "$1" 2>/dev/null; fi
 }
+REACHED=0  # server mode: 1 once a step got an HTTP status or a detector verdict (the site answered)
 check() { # $1 file, $2 optional HTTP status -> 0 if the page is OK
-  local r rc; r=$(node "$HERE/blocked" "$1" ${2:+--status "$2"} --expect-page 2>/dev/null); rc=$?
-  REASON="$r"; return $rc
+  local r rc; r=$(node "$HERE/blocked" "$1" ${2:+--status "$2"} --expect-page 2>/dev/null 9>&-); rc=$?
+  REASON="$r"; REACHED=1; return $rc
 }
 # Time budget of a pass (server mode only; without _WU_DEADLINE these change nothing).
 cap() { # $1 seconds -> $1, or the time left in this pass when that is less
@@ -104,14 +109,21 @@ cap() { # $1 seconds -> $1, or the time left in this pass when that is less
 out_of_time() { [ -n "${_WU_DEADLINE:-}" ] && [ $(( _WU_DEADLINE - $(date +%s) )) -lt 6 ]; }
 PROXY_ONLY="proxy pass: curl, curl_cffi and Scrapling only"
 SLOT=0
-browser_slot() { # one browser at a time on a shared server (_WU_LOCK): wait for the slot at most the time left
-  [ -n "${_WU_LOCK:-}" ] && [ "$SLOT" = 0 ] || return 0
+SLOT_WAIT=10
+# One browser at a time on a shared server (_WU_LOCK). Waits at most SLOT_WAIT seconds (less if the pass has less
+# left); if the slot stays taken (the logged-in Chrome holds it while it runs), returns 1 and the caller skips
+# only that browser rung, with a note. Every rung runs with 9>&- so no browser it starts keeps the slot.
+browser_slot() {
+  [ -n "${_WU_LOCK:-}" ] || return 0
+  case "$SLOT" in 1) return 0;; busy) return 1;; esac
   command -v flock >/dev/null 2>&1 || return 0
   exec 9>>"$_WU_LOCK" 2>/dev/null || return 0
-  local w=30; [ -n "${_WU_DEADLINE:-}" ] && w=$(( _WU_DEADLINE - $(date +%s) )); [ "$w" -lt 1 ] && w=1
-  flock -w "$w" 9 || { echo "FAILED remote-busy (no browser slot on the server within ${w}s) (infra)"; exit 1; }
-  SLOT=1
+  local w="$SLOT_WAIT" l; if [ -n "${_WU_DEADLINE:-}" ]; then l=$(( _WU_DEADLINE - $(date +%s) - 6 )); [ "$l" -lt "$w" ] && w="$l"; fi
+  [ "$w" -lt 1 ] && w=1
+  if flock -w "$w" 9; then SLOT=1; return 0; fi
+  exec 9>&-; SLOT=busy; return 1
 }
+SLOT_BUSY="browser slot busy on the server"
 
 # Server mode: passes 1-3 (see the top of this file). Off (MODE=0): nothing here runs and the ladder below is the
 # same as without server mode. On: the passes cover L0-L1, and what is left below is L2, on this computer.
@@ -121,7 +133,6 @@ if [ "$MODE" = 1 ]; then
   # shellcheck source=../lib/remote.sh
   . "$SKILL/lib/remote.sh"
   VIA_L2=" via=local"
-  BW=FAILED; BX=1          # until a pass reaches a real block: then BLOCKED, exit 2
   SRV="${WEB_UNLOCK_REMOTE:-}"
   if [ -n "$SRV" ] && ! wu_remote_ok; then echo "REFUSED: WEB_UNLOCK_REMOTE must be an ssh host name (no spaces, not starting with -)"; exit 1; fi
   BUDGET="${WEB_UNLOCK_PASS_BUDGET:-30}"; case "$BUDGET" in ''|*[!0-9]*) BUDGET=30;; esac; [ "$BUDGET" -lt 5 ] && BUDGET=5
@@ -140,8 +151,10 @@ if [ "$MODE" = 1 ]; then
   local_pass() { # $1 proxy or "", $2 body file -> RP_* as wu_remote_pass sets them
     local line rc rest
     RP_STATE=infra RP_STATUS="" RP_LAYER="" RP_EXTRA="" RP_NOTE=""
-    line="$(wu_timeout $((BUDGET + 5)) env WEB_UNLOCK_ROLE=pass "_WU_PROXY=$1" "_WU_DEADLINE=$(( $(date +%s) + BUDGET ))" \
-      bash "$HERE/fetch.sh" "$URL" -o "$2" --start "$START" --stop "$PSTOP" 2>/dev/null)"; rc=$?
+    # The proxy (maybe with a password) goes in the environment of a subshell, never on a command line (ps).
+    line="$(WEB_UNLOCK_ROLE=pass; _WU_PROXY="$1"; _WU_DEADLINE=$(( $(date +%s) + BUDGET ))
+      export WEB_UNLOCK_ROLE _WU_PROXY _WU_DEADLINE
+      wu_timeout $((BUDGET + 5)) bash "$HERE/fetch.sh" "$URL" -o "$2" --start "$START" --stop "$PSTOP" 2>/dev/null)"; rc=$?
     line="${line##*$'\n'}"
     case "$rc:$line" in
       "0:OK "*) rest="${line#OK }"; RP_LAYER="${rest%% *}"; rest="${rest#"$RP_LAYER"}"; rest="${rest# }"; rest="${rest#"$2"}"; rest="${rest# }"
@@ -175,7 +188,7 @@ if [ "$MODE" = 1 ]; then
         b="$WORK/pass.proxy"
         if [ "$where" = remote ]; then wu_remote_pass "$URL" "$WEB_UNLOCK_REMOTE_PROXY" "$BUDGET" "$START" "$PSTOP" "$b" "$WORK"; via=remote+proxy
         else local_pass "$WEB_UNLOCK_PROXY" "$b"; via=local+proxy; fi
-        case "$RP_STATE:$RP_NOTE" in down:*|*:proxy-down*) ;; *) wu_proxy_used "$TMP" "$HOST";; esac ;;
+        case "$RP_STATE:$RP_NOTE" in down:*|*:proxy-down*|*:proxy-auth*) ;; *) wu_proxy_used "$TMP" "$HOST";; esac ;;
       local)
         if [ -n "$SRV" ] && [ "$SAID" = 1 ] && [ "${WEB_UNLOCK_REMOTE_LOCAL:-1}" = 0 ]; then
           skip computer "WEB_UNLOCK_REMOTE_LOCAL=0 and the server got a real block"; return 0
@@ -190,6 +203,7 @@ if [ "$MODE" = 1 ]; then
     esac
   }
   if ! ge "$START" L2; then
+    BW=FAILED; BX=1        # until a pass reaches a real block: then BLOCKED, exit 2 (--start L2 runs no pass)
     if [ -n "$SRV" ]; then ORDER="remote proxy local"; else ORDER="local proxy"; fi
     if [ "$(wu_registry via "$HOST" 2>/dev/null)" = proxy ] && [ -n "$(px_where)" ] && wu_proxy_room "$TMP" "$HOST"; then
       ORDER="proxy local"; [ -n "$SRV" ] && skip remote "sites.json says via=proxy for $HOST"
@@ -208,10 +222,13 @@ if ge L0 "$START" && ge "$STOP" L0; then
   code=$(curl -sL --compressed -A "$UA" -H "Accept-Language: $LANG_HDR" --max-time "$(cap 30)" ${_WU_MAXBYTES:+--max-filesize "$_WU_MAXBYTES"} -o "$f" -w "$cw" "$URL" 2>/dev/null); crc=$?
   if [ -n "$_WU_PROXY" ]; then
     pc=""; case "$code" in *" "*) pc="${code#* }"; code="${code%% *}";; esac
+    # The proxy wants a (different) user and password: the proxy's answer, not the site's.
+    if [ "$pc" = 407 ] || [ "$code" = 407 ]; then echo "FAILED proxy-auth (the proxy answered 407) (infra)"; exit 1; fi
     # The proxy itself is down (or refused the tunnel): stop this pass now, it is not the site's answer.
     case "$crc" in 5|7|56|97) echo "FAILED proxy-down (curl exit $crc) (infra)"; exit 1;; esac
     case "$pc" in 502|503|504) echo "FAILED proxy-down (the proxy answered $pc) (infra)"; exit 1;; esac
   fi
+  case "$code" in [1-5][0-9][0-9]) REACHED=1;; esac   # the site sent a status (even if the transfer broke)
   [ $crc -eq 0 ] || code=000
   # Only a complete transfer with a 2xx/3xx status is a page; an error page (404, 500...) moves on like a block.
   case "$code" in 2??|3??) ;; *) [ "$code" = 000 ] && REASON="BLOCKED:curl-failed (exit $crc)" || REASON="BLOCKED:http-$code";; esac
@@ -252,6 +269,8 @@ else:
 print(r.status_code)
 ' "$URL" "$f" "$UA" "$LANG_HDR" 2>/dev/null | tail -n 1)
     [ -n "$code" ] || code=000
+    if [ -n "$_WU_PROXY" ] && [ "$code" = 407 ]; then echo "FAILED proxy-auth (the proxy answered 407) (infra)"; exit 1; fi
+    case "$code" in [1-5][0-9][0-9]) REACHED=1;; esac
     case "$code" in 2??|3??) ;; *) [ "$code" = 000 ] && REASON="BLOCKED:curl_cffi-failed" || REASON="BLOCKED:http-$code";; esac
     if case "$code" in 2??|3??) true;; *) false;; esac && [ -s "$f" ] && check "$f" "$code"; then
       if [ "$OUT_GIVEN" = 1 ]; then dst="$OUT"; else dst="${OUT%.md}.html"; fi
@@ -273,7 +292,7 @@ if ge L1 "$START" && ge "$STOP" L1; then
     LAST=L1-oc; f="$WORK/L1.oc.md"
     OC_HOME="$TMP/oc-home" ${TO:+$TO $(cap 60)} oc raw "$URL" >"$f" 2>"$WORK/oc.err"; ocrc=$?
     if [ "$ocrc" -eq 0 ] && [ -s "$f" ] && check "$f"; then deliver "$f" "$OUT"; echo "OK L1-oc $OUT $(size "$f")"; exit 0; fi
-    [ "$ocrc" -eq 2 ] && REASON="BLOCKED:oc-no-readable-text (JavaScript-only page, challenge or wall)"
+    [ "$ocrc" -eq 2 ] && { REASON="BLOCKED:oc-no-readable-text (JavaScript-only page, challenge or wall)"; REACHED=1; }
   fi
   if [ -n "$_WU_PROXY" ]; then skip r.jina.ai "$PROXY_ONLY"
   elif out_of_time; then skip r.jina.ai "pass time budget used up"
@@ -289,9 +308,10 @@ if ge L1 "$START" && ge "$STOP" L1; then
   elif [ -n "$_WU_PROXY" ]; then skip lightpanda "$PROXY_ONLY"
   elif out_of_time; then skip lightpanda "pass time budget used up"
   elif ! LPB="$(opt_bin lightpanda "${WEB_UNLOCK_LIGHTPANDA:-}")" || [ -z "$LPB" ]; then skip lightpanda "not installed (PATH or WEB_UNLOCK_LIGHTPANDA)"
+  elif ! browser_slot; then skip lightpanda "$SLOT_BUSY"
   else
-    LAST=L1-lightpanda; f="$WORK/L1.lp.md"; rm -f "$f"; browser_slot
-    ${TO:+$TO $(cap "$RUNG_TIMEOUT")} "$LPB" fetch --dump markdown "$URL" >"$f" 2>"$WORK/lp.err" || true
+    LAST=L1-lightpanda; f="$WORK/L1.lp.md"; rm -f "$f"
+    ${TO:+$TO $(cap "$RUNG_TIMEOUT")} "$LPB" fetch --dump markdown "$URL" >"$f" 2>"$WORK/lp.err" 9>&- || true
     if [ -s "$f" ] && check "$f"; then deliver "$f" "$OUT"; echo "OK L1-lightpanda $OUT $(size "$f")"; exit 0; fi
   fi
   # Moli
@@ -299,9 +319,10 @@ if ge L1 "$START" && ge "$STOP" L1; then
   elif [ -n "$_WU_PROXY" ]; then skip moli "$PROXY_ONLY"
   elif out_of_time; then skip moli "pass time budget used up"
   elif ! MOB="$(opt_bin moli "${WEB_UNLOCK_MOLI:-}")" || [ -z "$MOB" ]; then skip moli "not installed (PATH or WEB_UNLOCK_MOLI)"
+  elif ! browser_slot; then skip moli "$SLOT_BUSY"
   else
-    LAST=L1-moli; f="$WORK/L1.moli.html"; rm -f "$f"; browser_slot; rt=$(cap "$RUNG_TIMEOUT")
-    ${TO:+$TO $rt} "$MOB" fetch --dump html --wait "done" -t $(( (rt - 5) * 1000 )) -A "$UA" -H "Accept-Language: $LANG_HDR" "$URL" >"$f" 2>"$WORK/moli.err" || true
+    LAST=L1-moli; f="$WORK/L1.moli.html"; rm -f "$f"; rt=$(cap "$RUNG_TIMEOUT")
+    ${TO:+$TO $rt} "$MOB" fetch --dump html --wait "done" -t $(( (rt - 5) * 1000 )) -A "$UA" -H "Accept-Language: $LANG_HDR" "$URL" >"$f" 2>"$WORK/moli.err" 9>&- || true
     if [ -s "$f" ] && check "$f"; then deliver "$f" "$OUT"; echo "OK L1-moli $OUT $(size "$f")"; exit 0; fi
   fi
   # Obscura
@@ -309,19 +330,21 @@ if ge L1 "$START" && ge "$STOP" L1; then
   elif [ -n "$_WU_PROXY" ]; then skip obscura "$PROXY_ONLY"
   elif out_of_time; then skip obscura "pass time budget used up"
   elif ! OBB="$(opt_bin obscura "${WEB_UNLOCK_OBSCURA:-}")" || [ -z "$OBB" ]; then skip obscura "not installed (PATH or WEB_UNLOCK_OBSCURA)"
+  elif ! browser_slot; then skip obscura "$SLOT_BUSY"
   else
-    LAST=L1-obscura; f="$WORK/L1.obscura.html"; rm -f "$f"; browser_slot; rt=$(cap "$RUNG_TIMEOUT")
-    ${TO:+$TO $rt} "$OBB" fetch --stealth --dump html --timeout $((rt - 5)) -q --user-agent "$UA" "$URL" >"$f" 2>"$WORK/obscura.err" || true
+    LAST=L1-obscura; f="$WORK/L1.obscura.html"; rm -f "$f"; rt=$(cap "$RUNG_TIMEOUT")
+    ${TO:+$TO $rt} "$OBB" fetch --stealth --dump html --timeout $((rt - 5)) -q --user-agent "$UA" "$URL" >"$f" 2>"$WORK/obscura.err" 9>&- || true
     if [ -s "$f" ] && check "$f"; then deliver "$f" "$OUT"; echo "OK L1-obscura $OUT $(size "$f")"; exit 0; fi
   fi
 
   if [ "${WEB_UNLOCK_NO_SCRAPLING:-0}" = 1 ]; then skip scrapling "WEB_UNLOCK_NO_SCRAPLING=1"; skip "headed Scrapling" "WEB_UNLOCK_NO_SCRAPLING=1"
   elif ! command -v scrapling >/dev/null; then skip scrapling "not installed"; skip "headed Scrapling" "not installed"
   elif out_of_time; then skip scrapling "pass time budget used up"; skip "headed Scrapling" "pass time budget used up"
+  elif ! browser_slot; then skip scrapling "$SLOT_BUSY"; skip "headed Scrapling" "$SLOT_BUSY"
   else
-    LAST=L1-scrapling; f="$WORK/L1.scrapling.md"; rm -f "$f"; browser_slot
+    LAST=L1-scrapling; f="$WORK/L1.scrapling.md"; rm -f "$f"
     # Scrapling takes a proxy only on its command line (visible in the server's process list): see the README.
-    ${TO:+$TO $(cap "$RUNG_TIMEOUT")} scrapling extract fetch "$URL" "$f" --solve-cloudflare ${_WU_PROXY:+--proxy "$_WU_PROXY"} >"$WORK/scrapling.log" 2>&1 || true
+    ${TO:+$TO $(cap "$RUNG_TIMEOUT")} scrapling extract fetch "$URL" "$f" --solve-cloudflare ${_WU_PROXY:+--proxy "$_WU_PROXY"} >"$WORK/scrapling.log" 2>&1 9>&- || true
     if [ -s "$f" ] && check "$f"; then deliver "$f" "$OUT"; echo "OK L1-scrapling $OUT $(size "$f")"; exit 0; fi
     # Opt-in (WEB_UNLOCK_HEADFUL=1): same tool with a visible browser window on the screen (it closes by itself): passes some Cloudflare Turnstile / Imperva pages
     # the headless run fails. Needs a display: macOS, or DISPLAY / WAYLAND_DISPLAY set.
@@ -331,7 +354,7 @@ if ge L1 "$START" && ge "$STOP" L1; then
     elif [ "$(uname -s 2>/dev/null)" != Darwin ] && [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then skip "headed Scrapling" "no display (DISPLAY/WAYLAND_DISPLAY unset)"
     else
       LAST=L1-scrapling-headed; f="$WORK/L1.scrapling-headed.md"; rm -f "$f"
-      ${TO:+$TO $(cap "$RUNG_TIMEOUT")} scrapling extract fetch "$URL" "$f" --solve-cloudflare --no-headless >"$WORK/scrapling-headed.log" 2>&1 || true
+      ${TO:+$TO $(cap "$RUNG_TIMEOUT")} scrapling extract fetch "$URL" "$f" --solve-cloudflare --no-headless >"$WORK/scrapling-headed.log" 2>&1 9>&- || true
       if [ -s "$f" ] && check "$f"; then deliver "$f" "$OUT"; echo "OK L1-scrapling-headed $OUT $(size "$f")"; exit 0; fi
     fi
   fi
@@ -341,7 +364,7 @@ if ge L1 "$START" && ge "$STOP" L1; then
   elif ! command -v firecrawl >/dev/null; then skip firecrawl "not installed"
   else
     LAST=L1-firecrawl; f="$WORK/L1.fc.md"; rm -f "$f"
-    firecrawl scrape "$URL" --format markdown --only-main-content -o "$f" >/dev/null 2>"$WORK/fc.err" || true
+    firecrawl scrape "$URL" --format markdown --only-main-content -o "$f" >/dev/null 2>"$WORK/fc.err" 9>&- || true
     if [ -s "$f" ] && check "$f"; then deliver "$f" "$OUT"; echo "OK L1-firecrawl $OUT $(size "$f")"; exit 0; fi
     grep -qi "do not support\|no longer supported" "$WORK/fc.err" 2>/dev/null && REASON="BLOCKED:provider-refused (firecrawl)"
   fi
@@ -365,5 +388,10 @@ if ge L2 "$START" && ge "$STOP" L2; then
   else
     echo "$BW $LAST ${REASON:-blocked} | L2 unavailable: no route for $HOST in the registry ($SITES over the bundled one) and no BRIGHTDATA_API_KEY/BRIGHTDATA_UNLOCKER_ZONE in $ENV_FILE. Next: a site-specific scraper or API, or a real headed browser (bin/chrome-real.sh + bin/cdp.mjs).$(skipnote)$(passnote)"; exit $BX
   fi
+fi
+# A pass (server or this computer) where no step got an answer from the site (DNS, network, missing tools) is the
+# machine's failure, not a block: the caller then tries its next pass instead of trusting a false block.
+if [ -n "$ROLE" ] && [ "$REACHED" = 0 ]; then
+  r="${REASON:-no answer}"; echo "FAILED $LAST no step got an answer from the site (last: ${r#BLOCKED:}) (infra)"; exit 1
 fi
 echo "$BW $LAST ${REASON:-blocked}$(skipnote)$(passnote)"; exit $BX
