@@ -1,0 +1,3 @@
+AssertionFailureError: Failed to goto https://feegow.com: Error: page.goto: net::ERR_SSL_VERSION_OR_CIPHER_MISMATCH at https://feegow.com/
+Call log:
+  - navigating to "https://feegow.com/", waiting until "networkidle"

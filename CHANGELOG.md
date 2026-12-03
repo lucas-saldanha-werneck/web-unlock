@@ -42,6 +42,8 @@ All notable changes to this plugin. Versions follow `.claude-plugin/plugin.json`
 - Detector: an r.jina.ai reply with an empty `Markdown Content:` (or its CAPTCHA warning on a thin body) is BLOCKED (`reader-empty-content`, `reader-captcha-warning`), not OK. Fixes a false OK on a header-only reply.
 - Detector: Vercel's "Security Checkpoint" page ("We're verifying your browser") is BLOCKED (`vercel-checkpoint`), not OK. Lightpanda returned it as a 129-byte page on two sites from a datacenter IP.
 - Detector: the F5 BIG-IP "Request Rejected ... Your support ID is" page is BLOCKED (`f5-asm-block`), even with HTTP 200.
+- Detector: three more false OKs from the 2026-12-03 run are BLOCKED. r.jina.ai returning its own browser's navigation error as the page ("AssertionFailureError: Failed to goto ... net::ERR_SSL_...", as text or JSON) is `reader-navigation-error`. A short Portuguese service error page ("ocorreu uma falha na utilização do serviço", "tente novamente ou volte mais tarde") is `error-wall`, under the same short-page rule as the existing Portuguese wall. An r.jina.ai reply whose `Final URL:` is a sign-in page (a path segment such as `/login`, `/signin`, `/accounts/login/`, `/auth`) is `reader-login-redirect`, unless the URL asked for was itself a sign-in page.
+- Agensi scripts (`check_blocked.py`, `fetch_page.py`) print UTF-8 on every platform, so a non-ASCII match no longer comes out garbled on Windows when the output is piped.
 - Tests for the skip logic of the new rungs and for the detector change.
 
 ## 0.3.9 (2026-11-19)

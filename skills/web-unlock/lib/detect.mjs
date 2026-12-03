@@ -34,6 +34,9 @@ const STRONG = [
   // Reader proxies (r.jina.ai) that return the target's error as a page
   [/Warning:\s*Target URL returned error\s*(4\d\d|5\d\d)/i, 'reader-target-error', 'reader'],
   [/"name":\s*"AbuseAlleviationError"|Anonymous access to domain [a-z0-9.-]+ blocked/i, 'reader-anonymous-blocked', 'reader'],
+  // The reader's own browser could not open the page (TLS or DNS error) and returned the error text as the body
+  // (r.jina.ai on feegow.com, automatio.io, adn.nfse.gov.br, 2026-12-03)
+  [/(^|\n)\s*AssertionFailureError: Failed to goto \S|"name":\s*"AssertionFailureError"[\s\S]{0,400}Failed to goto \S/i, 'reader-navigation-error', 'reader'],
   // A scraping provider that refuses the site
   [/we do not support this site|This website is no longer supported/i, 'provider-refused', 'provider'],
   // Generic denial as a title or heading
@@ -55,8 +58,10 @@ const SHORT_PAGE = /Too Many Requests|Rate limit exceeded|\bForbidden\b|Access D
 // A Portuguese error wall ("Ocorreu um erro. Por favor, tente novamente"), as Mercado Livre serves it. The
 // phrase is common in i18n strings and API messages, so it counts only in the visible text of a short page
 // (HTML without scripts, or reader/plain-text output that is not JSON), and is named after Mercado Livre
-// only when the page is from Mercado Livre.
-const PT_ERROR_WALL = /Ocorreu um erro\. Por favor, tente novamente/i;
+// only when the page is from Mercado Livre. The other two phrases are a service error page
+// ("Nos desculpe, ocorreu uma falha na utilização do serviço. Por favor tente novamente ou volte mais tarde.",
+// wsodonto-rede.sulamerica.com.br, 2026-12-03).
+const PT_ERROR_WALL = /Ocorreu um erro\. Por favor, tente novamente|ocorreu uma falha na utiliza[çc][ãa]o do servi[çc]o|tente novamente ou volte mais tarde/i;
 const MERCADOLIVRE = /mercado ?li[bv]re/i;
 const BLOCKED_STATUS = [401, 403, 406, 429, 451, 503];
 
@@ -64,6 +69,14 @@ function visibleText(t) {
   return t.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>|<noscript[\s\S]*?<\/noscript>/gi, ' ')
     .replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&#\d+;|&[a-z]+;/gi, ' ')
     .replace(/\s+/g, ' ').trim();
+}
+
+// A sign-in page URL: a path segment that is a login page name (/login, /signin, /accounts/login/, /auth,
+// /business/loginpage/, /p/ug-login-page/login.html). An article such as /how-to-login-to-x does not count.
+const LOGIN_SEGMENT = /^(?:[a-z]+-)?(?:login|log-in|signin|sign-in|sign_in|loginpage)(?:-page)?(?:\.[a-z]+)?$|^auth$/i;
+function isLoginUrl(u) {
+  const m = /^https?:\/\/[^/?#\s]+(\/[^?#\s]*)?/i.exec(u);
+  return !!(m && m[1] && m[1].split('/').some((seg) => LOGIN_SEGMENT.test(seg)));
 }
 
 const hit = (m, reason, vendor) => ({ blocked: true, reason, vendor, match: m[0].slice(0, 80).replace(/\s+/g, ' ') });
@@ -94,6 +107,14 @@ export function detect(text, opts = {}) {
     }
     if (body.length < 50) {
       return { blocked: true, reason: 'reader-empty-content', vendor: 'reader', match: `empty Markdown Content (${body.length} chars)` };
+    }
+    // The reader was redirected to a sign-in page (Final URL /login?redirect_to=...): the login form, not the page.
+    // Not when the URL asked for was itself a sign-in page.
+    const head = t.slice(0, t.length - jh[2].length);
+    const fu = /(^|\n)Final URL:\s*(\S+)/.exec(head);
+    const src = /(^|\n)URL Source:\s*(\S+)/.exec(head);
+    if (fu && isLoginUrl(fu[2]) && !(src && isLoginUrl(src[2]))) {
+      return { blocked: true, reason: 'reader-login-redirect', vendor: 'reader', match: ('Final URL: ' + fu[2]).slice(0, 80) };
     }
   }
   const thin = vis !== null ? vis.length < 600 : t.length < 2000;
