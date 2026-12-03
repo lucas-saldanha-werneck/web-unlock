@@ -36,6 +36,13 @@ out=$(printf 'fine page body that is long enough to be a real page, with plenty 
 printf 'tiny' > "$T/tiny.txt"
 out=$("$NODE" "$SK/bin/blocked" --expect-page "$T/tiny.txt"); rc=$?
 [ $rc -eq 2 ] && [[ "$out" == *suspiciously-short* ]] && pass "--expect-page flags a near-empty page (flag before file)" || fail "--expect-page" "$out"
+out=$("$NODE" "$SK/bin/blocked" "$ROOT/tests/samples/jina-captcha-empty.md" --expect-page); rc=$?
+[ $rc -eq 2 ] && [[ "$out" == *reader-captcha-warning* ]] && pass "r.jina.ai CAPTCHA warning with an empty body -> BLOCKED" || fail "jina captcha empty" "$out"
+printf 'Title: x\n\nURL Source: https://a.test/\n\nMarkdown Content:\n' > "$T/jina-empty.md"
+out=$("$NODE" "$SK/bin/blocked" "$T/jina-empty.md" --expect-page); rc=$?
+[ $rc -eq 2 ] && [[ "$out" == *reader-empty-content* ]] && pass "r.jina.ai reply with an empty Markdown Content -> BLOCKED" || fail "jina empty" "$out"
+out=$("$NODE" "$SK/bin/blocked" "$ROOT/tests/samples/ok-jina-real-content.md" --expect-page); rc=$?
+[ $rc -eq 0 ] && pass "r.jina.ai reply with real content still passes" || fail "jina real content" "$out"
 # Installed plugins live under ~/.claude; a {"type":"commonjs"} package.json above them must not break the detector.
 mkdir -p "$T/cjs/parent"
 printf '{"type":"commonjs"}\n' > "$T/cjs/package.json"
@@ -132,13 +139,13 @@ cat > "$SB/scrapling" <<'EOF'
 case " $* " in *" --no-headless "*) cp "$FAKE_SCRAPLING_BODY" "$4";; esac
 EOF
 chmod +x "$SB/scrapling"
+out=$(WEB_UNLOCK_HEADFUL=1 DISPLAY=:99 FAKE_L0_BODY="$CF" FAKE_JINA_BODY="$RTE" FAKE_SCRAPLING_BODY="$GOODMD" fetch https://blocked.example.com/h); rc=$?
+[ $rc -eq 0 ] && [[ "$out" == "OK L1-scrapling-headed "* ]] && pass "WEB_UNLOCK_HEADFUL=1: headless Scrapling blocked -> Scrapling with a visible window" || fail "headed" "$out"
 out=$(DISPLAY=:99 FAKE_L0_BODY="$CF" FAKE_JINA_BODY="$RTE" FAKE_SCRAPLING_BODY="$GOODMD" fetch https://blocked.example.com/h); rc=$?
-[ $rc -eq 0 ] && [[ "$out" == "OK L1-scrapling-headed "* ]] && pass "headless Scrapling blocked -> Scrapling with a visible window (display present)" || fail "headed" "$out"
-out=$(WEB_UNLOCK_NO_HEADFUL=1 DISPLAY=:99 FAKE_L0_BODY="$CF" FAKE_JINA_BODY="$RTE" FAKE_SCRAPLING_BODY="$GOODMD" fetch https://blocked.example.com/h); rc=$?
-[ $rc -eq 2 ] && [[ "$out" == *"scrapling-headed (WEB_UNLOCK_NO_HEADFUL=1)"* ]] && pass "WEB_UNLOCK_NO_HEADFUL=1 skips the visible-window rung" || fail "no headful" "$out"
+[ $rc -eq 2 ] && [[ "$out" == *"headed Scrapling (set WEB_UNLOCK_HEADFUL=1)"* ]] && pass "visible-window rung is off by default and says how to turn it on" || fail "headed default off" "$out"
 if [ "$(uname -s)" != Darwin ]; then
-  out=$(env -u DISPLAY -u WAYLAND_DISPLAY FAKE_L0_BODY="$CF" FAKE_JINA_BODY="$RTE" FAKE_SCRAPLING_BODY="$GOODMD" PATH="$P" bash "$SK/bin/fetch.sh" https://blocked.example.com/h); rc=$?
-  [ $rc -eq 2 ] && [[ "$out" == *"scrapling-headed (no display"* ]] && pass "no display -> the visible-window rung is skipped and says why" || fail "headed no display" "$out"
+  out=$(env -u DISPLAY -u WAYLAND_DISPLAY WEB_UNLOCK_HEADFUL=1 FAKE_L0_BODY="$CF" FAKE_JINA_BODY="$RTE" FAKE_SCRAPLING_BODY="$GOODMD" PATH="$P" bash "$SK/bin/fetch.sh" https://blocked.example.com/h); rc=$?
+  [ $rc -eq 2 ] && [[ "$out" == *"headed Scrapling (no display"* ]] && pass "no display -> the visible-window rung is skipped and says why" || fail "headed no display" "$out"
 fi
 rm -f "$SB/scrapling"
 

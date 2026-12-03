@@ -29,7 +29,7 @@ a real headed Chrome instead of a default automation browser.
 | Path (in `skills/web-unlock/`) | What it does |
 |---|---|
 | `SKILL.md` | The ladders: search (P1), read a public page (P2), operate a logged-in site (P3), interact with a public anti-bot site |
-| `bin/fetch.sh <url>` | Reads a page through a cascade: plain curl -> curl_cffi -> oc -> r.jina.ai -> Lightpanda -> Moli -> Obscura -> Scrapling (headless, then with a visible window) -> Firecrawl -> a known route or Bright Data (every tool after curl is optional). Prints one line (`OK <layer> <file> <bytes>` or `BLOCKED ...`); the body goes to a file |
+| `bin/fetch.sh <url>` | Reads a page through a cascade: plain curl -> curl_cffi -> oc -> r.jina.ai -> Lightpanda -> Moli -> Obscura -> Scrapling (headless, then with a visible window only if `WEB_UNLOCK_HEADFUL=1`) -> Firecrawl -> a known route or Bright Data (every tool after curl is optional). Prints one line (`OK <layer> <file> <bytes>` or `BLOCKED ...`); the body goes to a file |
 | `bin/search.sh "query"` | Search with failover: free Exa MCP -> Exa API -> Serper (Google) -> Tavily -> Firecrawl. One JSON object per result line |
 | `bin/blocked <file>` | Block detector: `OK` or `BLOCKED:<reason>` (Cloudflare, DataDome, PerimeterX, Kasada, Imperva, Akamai, captcha widgets, authwalls, reader errors, shells) |
 | `bin/chrome-real.sh` | Starts a real, headed Chrome in its own empty profile with CDP on port 9223, without stealing focus |
@@ -135,7 +135,8 @@ the environment wins over the file. These settings reach this skill's scripts on
 | `WEB_UNLOCK_TMP` | `$TMPDIR/web-unlock` | Where fetched pages go when `-o` is not given (made private, `chmod 700`; refused if it is a symlink or another user's folder). With `-o`, the page goes to exactly that file |
 | `WEB_UNLOCK_ACCEPT_LANGUAGE` | `en-US,en;q=0.9` | `Accept-Language` for plain curl |
 | `WEB_UNLOCK_NO_SCRAPLING` | unset | `1` skips Scrapling in `fetch.sh` (headless and visible window) |
-| `WEB_UNLOCK_NO_CURL_CFFI`, `_NO_OC`, `_NO_LIGHTPANDA`, `_NO_MOLI`, `_NO_OBSCURA`, `_NO_HEADFUL`, `_NO_FIRECRAWL` | unset | `1` skips that rung of `fetch.sh` (`_NO_HEADFUL`: only the visible-window Scrapling run) |
+| `WEB_UNLOCK_NO_CURL_CFFI`, `_NO_OC`, `_NO_LIGHTPANDA`, `_NO_MOLI`, `_NO_OBSCURA`, `_NO_FIRECRAWL` | unset | `1` skips that rung of `fetch.sh` |
+| `WEB_UNLOCK_HEADFUL` | unset | `1` turns ON the Scrapling run with a visible browser window (needs a display; off by default so no window opens unasked) |
 | `WEB_UNLOCK_LIGHTPANDA`, `WEB_UNLOCK_MOLI`, `WEB_UNLOCK_OBSCURA` | binary on `PATH` | Path to that binary when it is not on `PATH` |
 | `WEB_UNLOCK_RUNG_TIMEOUT` | `60` | Seconds per optional rung (needs `timeout` or `gtimeout`) |
 | `CHROME_REAL_PORT` | `9223` | CDP port of the automation Chrome (9222 is usually your main Chrome's) |

@@ -2,9 +2,9 @@
 # web-unlock: read a public page through a cascade of layers, moving up only when the detector says BLOCKED.
 #   L0 http (plain curl -> curl_cffi with a Chrome TLS identity, if the python found can import it)
 #   L1 render (oc, if installed -> r.jina.ai -> Lightpanda -> Moli -> Obscura, each if installed
-#              -> Scrapling headless -> Scrapling with a visible window, only when a display exists -> Firecrawl, if installed)
+#              -> Scrapling headless -> Scrapling with a visible window, only when WEB_UNLOCK_HEADFUL=1 and a display exists -> Firecrawl, if installed)
 #   Optional rungs: binaries come from PATH or WEB_UNLOCK_LIGHTPANDA / WEB_UNLOCK_MOLI / WEB_UNLOCK_OBSCURA;
-#   WEB_UNLOCK_NO_<CURL_CFFI|OC|LIGHTPANDA|MOLI|OBSCURA|SCRAPLING|HEADFUL|FIRECRAWL>=1 turns a rung off.
+#   WEB_UNLOCK_NO_<CURL_CFFI|OC|LIGHTPANDA|MOLI|OBSCURA|SCRAPLING|FIRECRAWL>=1 turns a rung off; WEB_UNLOCK_HEADFUL=1 turns the visible-window Scrapling rung ON (off by default).
 #   A BLOCKED line ends with "| skipped: ..." naming each rung that did not run and why.
 #   L2 unlock (a known route from sites.json -> Bright Data Web Unlocker, if keys are set)
 # Usage: fetch.sh <url> [-o output] [--start L0|L1|L2] [--stop L0|L1|L2]
@@ -146,16 +146,16 @@ if ge L1 "$START" && ge "$STOP" L1; then
     if [ -s "$f" ] && check "$f"; then deliver "$f" "$OUT"; echo "OK L1-obscura $OUT $(size "$f")"; exit 0; fi
   fi
 
-  if [ "${WEB_UNLOCK_NO_SCRAPLING:-0}" = 1 ]; then skip scrapling "WEB_UNLOCK_NO_SCRAPLING=1"; skip scrapling-headed "WEB_UNLOCK_NO_SCRAPLING=1"
-  elif ! command -v scrapling >/dev/null; then skip scrapling "not installed"; skip scrapling-headed "not installed"
+  if [ "${WEB_UNLOCK_NO_SCRAPLING:-0}" = 1 ]; then skip scrapling "WEB_UNLOCK_NO_SCRAPLING=1"; skip "headed Scrapling" "WEB_UNLOCK_NO_SCRAPLING=1"
+  elif ! command -v scrapling >/dev/null; then skip scrapling "not installed"; skip "headed Scrapling" "not installed"
   else
     LAST=L1-scrapling; f="$WORK/L1.scrapling.md"; rm -f "$f"
     ${TO:+$TO $RUNG_TIMEOUT} scrapling extract fetch "$URL" "$f" --solve-cloudflare >"$WORK/scrapling.log" 2>&1 || true
     if [ -s "$f" ] && check "$f"; then deliver "$f" "$OUT"; echo "OK L1-scrapling $OUT $(size "$f")"; exit 0; fi
-    # Same tool with a visible browser window (it closes by itself): passes some Cloudflare Turnstile / Imperva pages
+    # Opt-in (WEB_UNLOCK_HEADFUL=1): same tool with a visible browser window on the screen (it closes by itself): passes some Cloudflare Turnstile / Imperva pages
     # the headless run fails. Needs a display: macOS, or DISPLAY / WAYLAND_DISPLAY set.
-    if [ "${WEB_UNLOCK_NO_HEADFUL:-0}" = 1 ]; then skip scrapling-headed "WEB_UNLOCK_NO_HEADFUL=1"
-    elif [ "$(uname -s 2>/dev/null)" != Darwin ] && [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then skip scrapling-headed "no display (DISPLAY/WAYLAND_DISPLAY unset)"
+    if [ "${WEB_UNLOCK_HEADFUL:-0}" != 1 ]; then skip "headed Scrapling" "set WEB_UNLOCK_HEADFUL=1"
+    elif [ "$(uname -s 2>/dev/null)" != Darwin ] && [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then skip "headed Scrapling" "no display (DISPLAY/WAYLAND_DISPLAY unset)"
     else
       LAST=L1-scrapling-headed; f="$WORK/L1.scrapling-headed.md"; rm -f "$f"
       ${TO:+$TO $RUNG_TIMEOUT} scrapling extract fetch "$URL" "$f" --solve-cloudflare --no-headless >"$WORK/scrapling-headed.log" 2>&1 || true

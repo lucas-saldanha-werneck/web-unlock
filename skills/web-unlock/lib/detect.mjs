@@ -80,6 +80,18 @@ export function detect(text, opts = {}) {
     const m = re.exec(t) || (vis && re.exec(vis));
     if (m) return hit(m, reason, vendor);
   }
+  // r.jina.ai reply: a header (Title / URL Source / Warning) then "Markdown Content:". An empty or near-empty body
+  // is no page, and its CAPTCHA warning on a thin body means the reader hit a challenge.
+  const jh = /(^|\n)URL Source:[^\n]*\n[\s\S]*?\nMarkdown Content:[ \t]*([\s\S]*)$/.exec(t);
+  if (jh) {
+    const body = jh[2].replace(/\s+/g, ' ').trim();
+    if (/Warning:\s*This page maybe requiring CAPTCHA/i.test(t) && body.length < 1500) {
+      return { blocked: true, reason: 'reader-captcha-warning', vendor: 'reader', match: 'Warning: This page maybe requiring CAPTCHA' };
+    }
+    if (body.length < 50) {
+      return { blocked: true, reason: 'reader-empty-content', vendor: 'reader', match: `empty Markdown Content (${body.length} chars)` };
+    }
+  }
   const thin = vis !== null ? vis.length < 600 : t.length < 2000;
   if (thin) {
     for (const [re, reason, vendor] of WIDGET) {

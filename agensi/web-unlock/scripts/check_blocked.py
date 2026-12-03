@@ -78,6 +78,17 @@ def detect(text, status=None, expect_page=False):
         m = rx.search(t) or (vis is not None and rx.search(vis))
         if m:
             return _hit(m, reason, vendor)
+    # r.jina.ai reply: header (Title / URL Source / Warning) then "Markdown Content:". An empty or near-empty body is
+    # no page, and its CAPTCHA warning on a thin body means the reader hit a challenge.
+    jh = re.search(r"(?:^|\n)URL Source:[^\n]*\n[\s\S]*?\nMarkdown Content:[ \t]*([\s\S]*)$", t)
+    if jh:
+        body = re.sub(r"\s+", " ", jh.group(1)).strip()
+        if re.search(r"Warning:\s*This page maybe requiring CAPTCHA", t, _I) and len(body) < 1500:
+            return {"blocked": True, "reason": "reader-captcha-warning", "vendor": "reader",
+                    "match": "Warning: This page maybe requiring CAPTCHA"}
+        if len(body) < 50:
+            return {"blocked": True, "reason": "reader-empty-content", "vendor": "reader",
+                    "match": "empty Markdown Content (%d chars)" % len(body)}
     thin = len(vis) < 600 if vis is not None else len(t) < 2000
     if thin:
         for rx, reason, vendor in WIDGET:
