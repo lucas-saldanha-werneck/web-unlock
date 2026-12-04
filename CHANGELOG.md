@@ -2,6 +2,13 @@
 
 All notable changes to this plugin. Versions follow `.claude-plugin/plugin.json`.
 
+## 0.4.1 (2026-12-04)
+
+- New option `WEB_UNLOCK_REMOTE_TZ` (a time zone name such as `Europe/Berlin`): `remote.sh setup --docker --chrome`
+  makes the Chrome container with `-e TZ=<zone>`. Empty (the default) adds nothing, so the container stays in UTC as
+  before. Some bot checks compare the browser's zone with the IP's location. A name with anything but letters,
+  digits and `_ / + -` is refused before ssh. The Chrome image now installs `tzdata`.
+
 ## 0.4.0 (2026-12-03)
 
 - Optional server mode, off unless `WEB_UNLOCK_REMOTE` or `WEB_UNLOCK_PROXY` is set (off = the same output as

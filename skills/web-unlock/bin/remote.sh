@@ -20,7 +20,7 @@ HERE="$(cd "$(dirname "$_self")" && pwd)"; SKILL="$(dirname "$HERE")"
 . "$SKILL/lib/config.sh"
 # Only the server settings, kept in this script: no API key is loaded here.
 wu_load_env local WEB_UNLOCK_REMOTE WEB_UNLOCK_REMOTE_RUN WEB_UNLOCK_REMOTE_PROXY WEB_UNLOCK_PASS_BUDGET \
-  WEB_UNLOCK_IP_ECHO_URL WEB_UNLOCK_REMOTE_DOCKER WEB_UNLOCK_REMOTE_DNS WEB_UNLOCK_TMP
+  WEB_UNLOCK_IP_ECHO_URL WEB_UNLOCK_REMOTE_DOCKER WEB_UNLOCK_REMOTE_DNS WEB_UNLOCK_REMOTE_TZ WEB_UNLOCK_TMP
 # shellcheck source=../lib/remote.sh
 . "$SKILL/lib/remote.sh"
 
@@ -88,10 +88,18 @@ EOF
     DNSOPT="$DNSOPT --dns $a"
   done
   [ -n "$DNSOPT" ] || { echo "REFUSED: WEB_UNLOCK_REMOTE_DNS must name at least one DNS server"; exit 1; }
+  # Time zone of the Chrome container (empty = leave it alone, which is UTC). A zone name such as Europe/Berlin.
+  TZV="${WEB_UNLOCK_REMOTE_TZ:-}"; TZOPT=""
+  case "$TZV" in
+    "") ;;
+    *[!A-Za-z0-9_/+-]*|/*|*..*) echo "REFUSED: WEB_UNLOCK_REMOTE_TZ must be a time zone name such as Europe/Berlin"; exit 1;;
+    *) TZOPT="-e TZ=$TZV";;
+  esac
   {
     printf '{\nset -u\numask 022\n'
     printf 'D=%s\n' "$(wu_squote "$DOCKER")"
     printf 'DNSOPT=%s\n' "$(wu_squote "$DNSOPT")"
+    printf 'TZOPT=%s\n' "$(wu_squote "$TZOPT")"
     printf 'd=$(mktemp -d) || exit 1\n'
     printf "trap 'rm -rf \"\$d\"' EXIT\n"
     printf 'mkdir -p "$d/runner" "$d/chrome"\n'
@@ -121,7 +129,7 @@ $D create --name web-unlock-chrome --network web-unlock-net --restart no $DNSOPT
   --oom-score-adj 1000 \
   -p 127.0.0.1:9223:9223 -p 127.0.0.1:5901:5900 \
   -v web-unlock-chrome-profile:/data -v web-unlock-lock:/run/web-unlock \
-  -e CHROME_PROXY="$PX" web-unlock-chrome:latest >/dev/null || exit 1
+  $TZOPT -e CHROME_PROXY="$PX" web-unlock-chrome:latest >/dev/null || exit 1
 echo "WU-SETUP chrome created (stopped; chrome-real.sh start runs it)"
 EOF
     fi

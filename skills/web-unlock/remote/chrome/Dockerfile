@@ -7,7 +7,7 @@
 FROM debian:trixie-slim
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates curl gnupg xvfb x11vnc socat tini util-linux procps \
+ && apt-get install -y --no-install-recommends ca-certificates curl gnupg xvfb x11vnc socat tini util-linux procps tzdata \
       fonts-liberation fonts-noto-color-emoji \
  && if [ "$(dpkg --print-architecture)" = amd64 ]; then \
       curl -fsSL https://dl.google.com/linux/linux_signing_key.pub | gpg --dearmor -o /usr/share/keyrings/google-chrome.gpg \
