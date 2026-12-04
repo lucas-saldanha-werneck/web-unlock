@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Request Rejected page after upgrading BIG-IP ASM - Forum</title></head>
+<body>
+<header><nav><a href="/">Forum</a> &gt; <a href="/security">Application Security</a></nav></header>
+<main>
+<article>
+<h1>Users get "Request Rejected" after upgrading BIG-IP ASM</h1>
+<p>After we upgraded our BIG-IP to the new version, some users started reporting a blank page with this text when
+they submit the contact form on our public site:</p>
+<pre>The requested URL was rejected. Please consult with your administrator.
+
+Your support ID is: 18005000306246131321</pre>
+<p>We have the default blocking page configured, and the policy is in blocking mode. The requests come from normal
+browsers, mostly mobile Safari, and they are not sending anything unusual as far as we can tell. Is there a way to
+find out which violation caused the block?</p>
+</article>
+<section class="answers">
+<h2>3 answers</h2>
+<div class="answer">
+<p>The support ID is the key. Go to Security, Event Logs, Application, Requests, and search for the support ID
+from the page. The request detail shows each violation that was triggered, with the parameter or header that
+caused it. In most upgrades the culprit is a signature set that was updated and is now in blocking mode before the
+staging period ended.</p>
+</div>
+<div class="answer">
+<p>Also check whether the new version enabled the "Illegal meta character in value" violation for your form
+fields. Mobile keyboards insert typographic apostrophes and quotes that older policies never saw, and a name such as
+O’Brien can trip it. You can relax the meta character set for that one parameter instead of turning off the
+violation for the whole policy.</p>
+</div>
+<div class="answer">
+<p>One more tip: customize the blocking response page so it tells users to send you the support ID. It saves a lot
+of back and forth with the help desk, and you can still keep the page short and free of internal details.</p>
+</div>
+<div class="answer">
+<p>We had the same thing last year. In our case the new version turned on the "HTTP protocol compliance failed"
+sub-violation for a header that one of our load balancers adds. Every request that went through that path was
+rejected, and only some users saw it because only one data center used that load balancer. Comparing the request
+detail of a blocked request with an allowed one made it obvious in a few minutes.</p>
+<p>If you cannot find the cause right away, put the signature sets back in staging, let the policy learn for a few
+days, and review the suggestions before enforcing again. That is slower, but it avoids blocking real customers while
+you investigate, and the suggestions list tells you exactly which entities would be blocked.</p>
+</div>
+</section>
+</main>
+<footer><p>Community forum. Posts are the opinions of their authors.</p></footer>
+</body></html>

@@ -30,6 +30,9 @@ const STRONG = [
   // Reader proxies (r.jina.ai) that return the target's error as a page
   [/Warning:\s*Target URL returned error\s*(4\d\d|5\d\d)/i, 'reader-target-error', 'reader'],
   [/"name":\s*"AbuseAlleviationError"|Anonymous access to domain [a-z0-9.-]+ blocked/i, 'reader-anonymous-blocked', 'reader'],
+  // The reader's own browser could not open the page (TLS or DNS error) and returned the error text as the body
+  // (r.jina.ai on feegow.com, automatio.io, adn.nfse.gov.br, 2026-12-03)
+  [/(^|\n)\s*AssertionFailureError: Failed to goto \S|"name":\s*"AssertionFailureError"[\s\S]{0,400}Failed to goto \S/i, 'reader-navigation-error', 'reader'],
   // A scraping provider that refuses the site
   [/we do not support this site|This website is no longer supported/i, 'provider-refused', 'provider'],
   // Generic denial as a title or heading
@@ -46,13 +49,24 @@ const WIDGET = [
   [/challenges\.cloudflare\.com|\/cdn-cgi\/challenge-platform\/|cf-turnstile/i, 'cloudflare-challenge', 'cloudflare'],
   [/g-recaptcha|recaptcha\/api\.js|hcaptcha\.com\/1\/api\.js/i, 'captcha-widget', 'captcha'],
 ];
+// Block pages whose text a docs page, blog post or forum answer may quote: they count only when the page's visible
+// text is short (under 2000 characters of HTML without scripts, or of reader/plain-text output that is not JSON).
+// Checked before STRONG so the vendor is named even when a reader wraps the page in its own error.
+const THIN_STRONG = [
+  // Vercel's bot check (linen.dev, cursor.directory through Lightpanda on a datacenter IP, 2026-12-03)
+  [/Vercel Security Checkpoint|(^|\n)\s*We(?:'|\u2019)re verifying your browser\s*($|\n)/i, 'vercel-checkpoint', 'vercel'],
+  // F5 BIG-IP ASM rejection, served with HTTP 200 (carioca.rio, alertario.rio.rj.gov.br from a datacenter IP, 2026-12-03)
+  [/The requested URL was rejected\. Please consult with your administrator|Your support ID is:\s*\d{6,}/i, 'f5-asm-block', 'f5'],
+];
 // Short error pages: only counted when the whole output is small, so docs prose does not trigger it.
 const SHORT_PAGE = /Too Many Requests|Rate limit exceeded|\bForbidden\b|Access Denied|Request blocked|Something went wrong|try again later|Service Unavailable/i;
 // A Portuguese error wall ("Ocorreu um erro. Por favor, tente novamente"), as Mercado Livre serves it. The
 // phrase is common in i18n strings and API messages, so it counts only in the visible text of a short page
 // (HTML without scripts, or reader/plain-text output that is not JSON), and is named after Mercado Livre
-// only when the page is from Mercado Livre.
-const PT_ERROR_WALL = /Ocorreu um erro\. Por favor, tente novamente/i;
+// only when the page is from Mercado Livre. The other phrase is a service error page
+// ("Nos desculpe, ocorreu uma falha na utilização do serviço. Por favor tente novamente ou volte mais tarde.",
+// wsodonto-rede.sulamerica.com.br, 2026-12-03); its generic second sentence alone does not count.
+const PT_ERROR_WALL = /Ocorreu um erro\. Por favor, tente novamente|ocorreu uma falha na utiliza[çc][ãa]o do servi[çc]o/i;
 const MERCADOLIVRE = /mercado ?li[bv]re/i;
 const BLOCKED_STATUS = [401, 403, 406, 429, 451, 503];
 
@@ -60,6 +74,19 @@ function visibleText(t) {
   return t.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>|<noscript[\s\S]*?<\/noscript>/gi, ' ')
     .replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&#\d+;|&[a-z]+;/gi, ' ')
     .replace(/\s+/g, ' ').trim();
+}
+
+// A sign-in page URL: a path segment that is exactly a login page name (/login, /signin, /accounts/login/,
+// /business/loginpage/, /p/ug-login-page/login.html, /ServiceLogin), /auth as the first segment (/auth, /auth/login),
+// or an accounts.* / login.* host. An article (/how-to-login-to-x) or a repository (github.com/x/react-login,
+// github.com/supabase/auth) does not count.
+const LOGIN_SEGMENT = /^(?:login|log-in|signin|sign-in|sign_in|loginpage|servicelogin)(?:\.[a-z]+)?$/i;
+function isLoginUrl(u) {
+  const m = /^https?:\/\/([^/?#\s]+)(\/[^?#\s]*)?/i.exec(u);
+  if (!m) return false;
+  if (/^(?:accounts|login)\./i.test(m[1])) return true;
+  const segs = (m[2] || '').split('/').slice(1);
+  return /^auth$/i.test(segs[0] || '') || segs.some((seg) => LOGIN_SEGMENT.test(seg));
 }
 
 const hit = (m, reason, vendor) => ({ blocked: true, reason, vendor, match: m[0].slice(0, 80).replace(/\s+/g, ' ') });
@@ -76,9 +103,36 @@ export function detect(text, opts = {}) {
   }
   // Signatures run on the raw text and on the visible text (wall phrases are split by tags in HTML).
   const vis = /<[a-z!/][^>]*>/i.test(t) ? visibleText(t) : null;
+  const pageText = vis !== null ? vis : (/^\s*[[{]/.test(t) ? null : t);
+  if (pageText !== null && pageText.length < 2000) {
+    for (const [re, reason, vendor] of THIN_STRONG) {
+      const m = re.exec(pageText);
+      if (m) return hit(m, reason, vendor);
+    }
+  }
   for (const [re, reason, vendor] of STRONG) {
     const m = re.exec(t) || (vis && re.exec(vis));
     if (m) return hit(m, reason, vendor);
+  }
+  // r.jina.ai reply: a header (Title / URL Source / Warning) then "Markdown Content:". An empty or near-empty body
+  // is no page, and its CAPTCHA warning on a thin body means the reader hit a challenge.
+  const jh = /(^|\n)URL Source:[^\n]*\n[\s\S]*?\nMarkdown Content:[ \t]*([\s\S]*)$/.exec(t);
+  if (jh) {
+    const body = jh[2].replace(/\s+/g, ' ').trim();
+    if (/Warning:\s*This page maybe requiring CAPTCHA/i.test(t) && body.length < 1500) {
+      return { blocked: true, reason: 'reader-captcha-warning', vendor: 'reader', match: 'Warning: This page maybe requiring CAPTCHA' };
+    }
+    if (body.length < 50) {
+      return { blocked: true, reason: 'reader-empty-content', vendor: 'reader', match: `empty Markdown Content (${body.length} chars)` };
+    }
+    // The reader was redirected to a sign-in page (Final URL /login?redirect_to=...): the login form, not the page.
+    // Not when the URL asked for was itself a sign-in page.
+    const head = t.slice(0, t.length - jh[2].length);
+    const fu = /(^|\n)Final URL:\s*(\S+)/.exec(head);
+    const src = /(^|\n)URL Source:\s*(\S+)/.exec(head);
+    if (fu && isLoginUrl(fu[2]) && !(src && isLoginUrl(src[2]))) {
+      return { blocked: true, reason: 'reader-login-redirect', vendor: 'reader', match: ('Final URL: ' + fu[2]).slice(0, 80) };
+    }
   }
   const thin = vis !== null ? vis.length < 600 : t.length < 2000;
   if (thin) {
@@ -91,7 +145,6 @@ export function detect(text, opts = {}) {
   if (vis !== null && t.length > 10000 && vis.length < 600) {
     return { blocked: true, reason: 'shell-page', vendor: 'structural', match: `${t.length} bytes of HTML, ${vis.length} visible chars` };
   }
-  const pageText = vis !== null ? vis : (/^\s*[[{]/.test(t) ? null : t);
   if (pageText !== null && pageText.length < 2000) {
     const m = PT_ERROR_WALL.exec(pageText);
     if (m) {

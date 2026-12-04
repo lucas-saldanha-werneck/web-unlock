@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/lucas-saldanha-werneck/web-unlock/actions/workflows/test.yml/badge.svg)](https://github.com/lucas-saldanha-werneck/web-unlock/actions/workflows/test.yml)
 [![License](https://img.shields.io/github/license/lucas-saldanha-werneck/web-unlock)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.3.8-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.3.10-blue)](CHANGELOG.md)
 [![web-unlock score](https://img.shields.io/badge/skill%20score-98.8%20A-brightgreen)](https://github.com/NVIDIA/SkillEvaluator)
 [![plugin score (proposal)](https://img.shields.io/badge/plugin%20score%20(proposal)-98.8%20A-brightgreen)](https://github.com/NVIDIA/SkillEvaluator/issues/508)
 
@@ -29,7 +29,7 @@ a real headed Chrome instead of a default automation browser.
 | Path (in `skills/web-unlock/`) | What it does |
 |---|---|
 | `SKILL.md` | The ladders: search (P1), read a public page (P2), operate a logged-in site (P3), interact with a public anti-bot site |
-| `bin/fetch.sh <url>` | Reads a page through a cascade: plain curl -> r.jina.ai -> Scrapling -> Firecrawl -> a known route or Bright Data. Prints one line (`OK <layer> <file> <bytes>` or `BLOCKED ...`); the body goes to a file |
+| `bin/fetch.sh <url>` | Reads a page through a cascade: plain curl -> curl_cffi -> oc -> r.jina.ai -> Lightpanda -> Moli -> Obscura -> Scrapling (headless, then with a visible window only if `WEB_UNLOCK_HEADFUL=1`) -> Firecrawl -> a known route or Bright Data (every tool after curl is optional). Prints one line (`OK <layer> <file> <bytes>` or `BLOCKED ...`); the body goes to a file |
 | `bin/search.sh "query"` | Search with failover: free Exa MCP -> Exa API -> Serper (Google) -> Tavily -> Firecrawl. One JSON object per result line |
 | `bin/blocked <file>` | Block detector: `OK` or `BLOCKED:<reason>` (Cloudflare, DataDome, PerimeterX, Kasada, Imperva, Akamai, captcha widgets, authwalls, reader errors, shells) |
 | `bin/chrome-real.sh` | Starts a real, headed Chrome in its own empty profile with CDP on port 9223, without stealing focus |
@@ -49,7 +49,7 @@ $ skills/web-unlock/bin/fetch.sh https://example.com
 OK L0-curl /tmp/web-unlock/example-com.html 577 http=200
 
 $ skills/web-unlock/bin/fetch.sh https://blocked.example.com/page
-BLOCKED L1-jina BLOCKED:reader-target-error (reader) - Warning: Target URL returned error 403 | L2 unavailable: no route for blocked.example.com ...
+BLOCKED L1-jina BLOCKED:reader-target-error (reader) - Warning: Target URL returned error 403 | L2 unavailable: no route for blocked.example.com ... | skipped: lightpanda (not installed (PATH or WEB_UNLOCK_LIGHTPANDA)), ...
 ```
 
 In a session, Claude loads the skill when a page comes back blocked, or when you say "the site blocked it",
@@ -134,7 +134,11 @@ the environment wins over the file. These settings reach this skill's scripts on
 | `WEB_UNLOCK_SEARCH_ORDER` | `exa-mcp exa serper tavily firecrawl` | Providers `search.sh` tries, in order (space or comma separated; ones left out are skipped) |
 | `WEB_UNLOCK_TMP` | `$TMPDIR/web-unlock` | Where fetched pages go when `-o` is not given (made private, `chmod 700`; refused if it is a symlink or another user's folder). With `-o`, the page goes to exactly that file |
 | `WEB_UNLOCK_ACCEPT_LANGUAGE` | `en-US,en;q=0.9` | `Accept-Language` for plain curl |
-| `WEB_UNLOCK_NO_SCRAPLING` | unset | `1` skips Scrapling in `fetch.sh` |
+| `WEB_UNLOCK_NO_SCRAPLING` | unset | `1` skips Scrapling in `fetch.sh` (headless and visible window) |
+| `WEB_UNLOCK_NO_CURL_CFFI`, `_NO_OC`, `_NO_LIGHTPANDA`, `_NO_MOLI`, `_NO_OBSCURA`, `_NO_FIRECRAWL` | unset | `1` skips that rung of `fetch.sh` |
+| `WEB_UNLOCK_HEADFUL` | unset | `1` turns ON the Scrapling run with a visible browser window (needs a display; off by default so no window opens unasked) |
+| `WEB_UNLOCK_LIGHTPANDA`, `WEB_UNLOCK_MOLI`, `WEB_UNLOCK_OBSCURA` | binary on `PATH` | Path to that binary when it is not on `PATH` |
+| `WEB_UNLOCK_RUNG_TIMEOUT` | `60` | Seconds per optional rung, whole seconds from 10 to 3600, anything else means 60 (needs `timeout` or `gtimeout`) |
 | `CHROME_REAL_PORT` | `9223` | CDP port of the automation Chrome (9222 is usually your main Chrome's) |
 | `CHROME_REAL_PROFILE` | `~/.chrome-automation-profile` | Its profile folder. Refuses your real Chrome profile |
 | `CHROME_REAL_APP` | macOS: Chrome Beta if installed, else Chrome. Linux: first of google-chrome-beta, google-chrome, chromium | Browser to launch |
@@ -156,6 +160,8 @@ Nothing below is needed. Each script checks and skips what is missing, and says 
 | Tool | Used by | Without it |
 |---|---|---|
 | [Scrapling](https://github.com/D4Vinci/Scrapling) (`scrapling` CLI) | `fetch.sh` L1, P2/P3 in the skill | skipped; the cascade goes on to Firecrawl or L2 |
+| [curl_cffi](https://github.com/lexiforest/curl_cffi) (Python package, importable by the `python3` on `PATH`) | `fetch.sh` L0 | skipped |
+| [Lightpanda](https://github.com/lightpanda-io/browser), Moli, Obscura (binaries on `PATH`, or `WEB_UNLOCK_LIGHTPANDA` / `_MOLI` / `_OBSCURA`) | `fetch.sh` L1 | each skipped |
 | [Firecrawl](https://firecrawl.dev) CLI (paid credits) | `fetch.sh` L1, `search.sh` | skipped |
 | Bright Data Web Unlocker (key + zone) | `fetch.sh` L2 | `fetch.sh` prints `BLOCKED ... L2 unavailable` with next steps |
 | `mcporter` (free Exa MCP endpoint) | `search.sh` first provider | next provider |
@@ -179,7 +185,7 @@ Nothing below is needed. Each script checks and skips what is missing, and says 
 bash tests/run.sh
 ```
 
-No network: `curl`, `mcporter`, `tvly` and `scrapling` are fakes on a sandboxed `PATH`, and `HOME` is a temp
+No network: `curl`, `mcporter`, `tvly` and `scrapling`, `lightpanda`, `moli` and `obscura` are fakes on a sandboxed `PATH`, and `HOME` is a temp
 folder. It covers the detector on synthetic block pages, every `fetch.sh` layer and registry lookup, search
 failover, order and normalization, the user folder (`WEB_UNLOCK_HOME`, its `env`, rules, references and
 registry), the first-run seeding (created when missing, existing files byte-identical, overrides respected,

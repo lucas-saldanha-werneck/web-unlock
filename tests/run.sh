@@ -17,6 +17,7 @@ T="$(mktemp -d 2>/dev/null || mktemp -d -t webunlock)"
 trap 'rm -rf "$T"' EXIT
 export HOME="$T/home" USERPROFILE="$T/home" TMPDIR="$T/tmp" WEB_UNLOCK_TMP="$T/tmp/web-unlock"
 mkdir -p "$HOME" "$TMPDIR"
+unset WEB_UNLOCK_RUNG_TIMEOUT WEB_UNLOCK_HEADFUL WEB_UNLOCK_LIGHTPANDA WEB_UNLOCK_MOLI WEB_UNLOCK_OBSCURA WEB_UNLOCK_UA
 unset CLAUDE_CONFIG_DIR WEB_UNLOCK_SITES WEB_UNLOCK_ENV WEB_UNLOCK_HOME WEB_UNLOCK_SEARCH_ORDER EXA_API_KEY SERPER_API_KEY JINA_API_KEY BRIGHTDATA_API_KEY BRIGHTDATA_UNLOCKER_ZONE
 DUMMY="dummy-value"   # stands in for an API key; the fakes never check it
 # A path node sees the same way bash does. Git Bash leaves a /tmp/... path that runs through a regular file
@@ -36,6 +37,23 @@ out=$(printf 'fine page body that is long enough to be a real page, with plenty 
 printf 'tiny' > "$T/tiny.txt"
 out=$("$NODE" "$SK/bin/blocked" --expect-page "$T/tiny.txt"); rc=$?
 [ $rc -eq 2 ] && [[ "$out" == *suspiciously-short* ]] && pass "--expect-page flags a near-empty page (flag before file)" || fail "--expect-page" "$out"
+out=$("$NODE" "$SK/bin/blocked" "$ROOT/tests/samples/jina-captcha-empty.md" --expect-page); rc=$?
+[ $rc -eq 2 ] && [[ "$out" == *reader-captcha-warning* ]] && pass "r.jina.ai CAPTCHA warning with an empty body -> BLOCKED" || fail "jina captcha empty" "$out"
+printf 'Title: x\n\nURL Source: https://a.test/\n\nMarkdown Content:\n' > "$T/jina-empty.md"
+out=$("$NODE" "$SK/bin/blocked" "$T/jina-empty.md" --expect-page); rc=$?
+[ $rc -eq 2 ] && [[ "$out" == *reader-empty-content* ]] && pass "r.jina.ai reply with an empty Markdown Content -> BLOCKED" || fail "jina empty" "$out"
+out=$("$NODE" "$SK/bin/blocked" "$ROOT/tests/samples/ok-jina-real-content.md" --expect-page); rc=$?
+[ $rc -eq 0 ] && pass "r.jina.ai reply with real content still passes" || fail "jina real content" "$out"
+# 2026-12-03 false OKs: the reader's browser error as the body, a Portuguese service error page, a login redirect.
+for pair in reader-navigation-error.txt:reader-navigation-error reader-navigation-error.json:reader-navigation-error \
+            pt-service-error-page.md:"error-wall (generic)" reader-login-redirect.md:reader-login-redirect; do
+  out=$("$NODE" "$SK/bin/blocked" "$ROOT/tests/samples/${pair%%:*}"); rc=$?
+  [ $rc -eq 2 ] && [[ "$out" == *"${pair#*:}"* ]] && pass "${pair%%:*} -> ${pair#*:}" || fail "${pair%%:*}" "$out"
+done
+for f in ok-jina-final-url-not-login.md ok-jina-login-page-requested.md ok-pt-prose-falha.md; do
+  out=$("$NODE" "$SK/bin/blocked" "$ROOT/tests/samples/$f" --expect-page); rc=$?
+  [ $rc -eq 0 ] && pass "$f passes with --expect-page" || fail "$f" "$out"
+done
 # Installed plugins live under ~/.claude; a {"type":"commonjs"} package.json above them must not break the detector.
 mkdir -p "$T/cjs/parent"
 printf '{"type":"commonjs"}\n' > "$T/cjs/package.json"
@@ -85,6 +103,9 @@ P="$SB:/usr/bin:/bin"
 S="$ROOT/tests/samples"
 GOOD="$S/ok-docs-page.html"; GOODMD="$S/ok-prose-mentions-captcha.md"
 CF="$S/cloudflare-just-a-moment.html"; RTE="$S/reader-target-error.txt"
+# The curl_cffi rung would reach the network if the host python has curl_cffi: off for every fetch.sh run here,
+# except the test below that turns it on with a fake curl_cffi module.
+export WEB_UNLOCK_NO_CURL_CFFI=1
 fetch() { env PATH="$P" bash "$SK/bin/fetch.sh" "$@"; }
 
 echo "== fetch.sh =="
@@ -105,6 +126,73 @@ out=$(FAKE_L0_BODY="$CF" FAKE_JINA_BODY="$RTE" FAKE_SCRAPLING_BODY="$GOODMD" fet
 [ $rc -eq 0 ] && [[ "$out" == "OK L1-scrapling "* ]] && pass "reader error page is a block -> Scrapling (when installed)" || fail "L1 scrapling" "$out"
 out=$(WEB_UNLOCK_NO_SCRAPLING=1 FAKE_L0_BODY="$CF" FAKE_JINA_BODY="$RTE" FAKE_SCRAPLING_BODY="$GOODMD" fetch https://blocked.example.com/b); rc=$?
 [ $rc -eq 2 ] && pass "WEB_UNLOCK_NO_SCRAPLING=1 skips Scrapling" || fail "no-scrapling" "$out"
+rm -f "$SB/scrapling"
+
+# optional rungs (curl_cffi, Lightpanda, Moli, Obscura, headed Scrapling): each is skipped when its tool is missing
+# or switched off, and the BLOCKED line says so. The fakes print a good page; none of them touches the network.
+out=$(FAKE_L0_BODY="$CF" FAKE_JINA_BODY="$RTE" fetch https://blocked.example.com/opt); rc=$?
+[ $rc -eq 2 ] && [[ "$out" == *"skipped: "* ]] && [[ "$out" == *"curl_cffi ("* ]] && [[ "$out" == *"lightpanda (not installed"* ]] \
+  && [[ "$out" == *"moli (not installed"* ]] && [[ "$out" == *"obscura (not installed"* ]] && [[ "$out" == *"scrapling (not installed)"* ]] \
+  && pass "missing optional tools: each rung is skipped and named in the BLOCKED line" || fail "optional rungs skipped" "$out"
+out=$(WEB_UNLOCK_NO_CURL_CFFI=1 FAKE_L0_BODY="$CF" FAKE_JINA_BODY="$RTE" fetch https://blocked.example.com/opt)
+[[ "$out" == *"curl_cffi (WEB_UNLOCK_NO_CURL_CFFI=1)"* ]] && pass "WEB_UNLOCK_NO_CURL_CFFI=1 skips curl_cffi" || fail "no curl_cffi" "$out"
+# curl_cffi rung with a fake module first on PYTHONPATH (no network): the page it returns names what it was given.
+mkdir -p "$T/pybin" "$T/pyfake/curl_cffi"
+printf '#!/bin/sh\nexec "%s" "$@"\n' "$PY" > "$T/pybin/python3"; chmod +x "$T/pybin/python3"
+: > "$T/pyfake/curl_cffi/__init__.py"
+cat > "$T/pyfake/curl_cffi/requests.py" <<'PYEOF'
+class _R:
+    status_code = 200
+def get(url, impersonate=None, headers=None, **kw):
+    r = _R()
+    body = "<html><head><title>Hooks</title></head><body><!-- impersonate=%s headers=%s --><h1>Hooks</h1><p>" % (impersonate, ",".join(sorted(headers or {})))
+    r.content = (body + "Hooks run shell commands at fixed points of a session. " * 20 + "</p></body></html>").encode()
+    return r
+PYEOF
+out=$(env WEB_UNLOCK_NO_CURL_CFFI=0 PYTHONPATH="$(wp "$T/pyfake")" FAKE_L0_BODY="$CF" FAKE_JINA_BODY="$RTE" PATH="$T/pybin:$P" bash "$SK/bin/fetch.sh" https://blocked.example.com/cffi); rc=$?
+f=$(printf '%s' "$out" | awk '{print $3}')
+[ $rc -eq 0 ] && [[ "$out" == "OK L0-curl_cffi "*".html "* ]] && grep -q 'impersonate=chrome headers=Accept-Language -->' "$f" 2>/dev/null \
+  && pass "curl_cffi answers after plain curl is blocked: impersonate=chrome, no fixed User-Agent, saved as .html" \
+  || fail "curl_cffi rung" "$out | $(head -c 160 "$f" 2>/dev/null)"
+for tool in lightpanda moli obscura; do
+  up=$(printf '%s' "$tool" | tr 'a-z' 'A-Z')
+  printf '#!/bin/sh\ncat "$FAKE_%s_BODY"\n' "$up" > "$SB/$tool"; chmod +x "$SB/$tool"
+  out=$(env "FAKE_${up}_BODY=$GOODMD" FAKE_L0_BODY="$CF" FAKE_JINA_BODY="$RTE" PATH="$P" bash "$SK/bin/fetch.sh" https://blocked.example.com/opt); rc=$?
+  [ $rc -eq 0 ] && [[ "$out" == "OK L1-$tool "* ]] && pass "$tool on PATH answers after the reader is blocked" || fail "L1 $tool" "$out"
+  out=$(env "WEB_UNLOCK_NO_$up=1" "FAKE_${up}_BODY=$GOODMD" FAKE_L0_BODY="$CF" FAKE_JINA_BODY="$RTE" PATH="$P" bash "$SK/bin/fetch.sh" https://blocked.example.com/opt); rc=$?
+  [ $rc -eq 2 ] && [[ "$out" == *"$tool (WEB_UNLOCK_NO_$up=1)"* ]] && pass "WEB_UNLOCK_NO_$up=1 skips $tool" || fail "no $tool" "$out"
+  mv "$SB/$tool" "$T/$tool.fake"
+  out=$(env "WEB_UNLOCK_$up=$T/$tool.fake" "FAKE_${up}_BODY=$GOODMD" FAKE_L0_BODY="$CF" FAKE_JINA_BODY="$RTE" PATH="$P" bash "$SK/bin/fetch.sh" https://blocked.example.com/opt); rc=$?
+  [ $rc -eq 0 ] && [[ "$out" == "OK L1-$tool "* ]] && pass "WEB_UNLOCK_$up points to the $tool binary" || fail "override $tool" "$out"
+done
+# WEB_UNLOCK_RUNG_TIMEOUT: a bad value ("90s", "5") falls back to 60 instead of breaking the arithmetic; Moli and
+# Obscura save HTML, so the default output name gets .html. An override that is a folder is not a binary.
+printf '#!/bin/sh\necho "$@" > "$FAKE_ARGS"\ncat "$FAKE_BODY"\n' > "$SB/moli"; cp "$SB/moli" "$SB/obscura"; chmod +x "$SB/moli" "$SB/obscura"
+for case_ in "moli:90s:-t 55000" "moli:120:-t 115000" "obscura:5:--timeout 55"; do
+  tool=${case_%%:*}; rest=${case_#*:}; val=${rest%%:*}; want=${rest#*:}; : > "$T/rung.args"
+  nomoli=0; [ "$tool" = obscura ] && nomoli=1
+  out=$(env WEB_UNLOCK_NO_MOLI=$nomoli WEB_UNLOCK_RUNG_TIMEOUT="$val" FAKE_ARGS="$T/rung.args" FAKE_BODY="$GOOD" \
+        FAKE_L0_BODY="$CF" FAKE_JINA_BODY="$RTE" PATH="$P" bash "$SK/bin/fetch.sh" https://blocked.example.com/to); rc=$?
+  [ $rc -eq 0 ] && [[ "$out" == "OK L1-$tool "*".html "* ]] && grep -q -- "$want " "$T/rung.args" \
+    && pass "WEB_UNLOCK_RUNG_TIMEOUT=$val -> $tool gets $want, HTML saved as .html" || fail "rung timeout $tool $val" "$out | $(cat "$T/rung.args")"
+done
+rm -f "$SB/moli" "$SB/obscura"
+out=$(WEB_UNLOCK_MOLI="$T" FAKE_L0_BODY="$CF" FAKE_JINA_BODY="$RTE" fetch https://blocked.example.com/opt); rc=$?
+[ $rc -eq 2 ] && [[ "$out" == *"moli (not installed"* ]] && pass "WEB_UNLOCK_MOLI pointing to a folder is not taken as the binary" || fail "opt_bin folder" "$out"
+# headed Scrapling: the fake writes a page only when asked for a visible window (--no-headless)
+cat > "$SB/scrapling" <<'EOF'
+#!/usr/bin/env bash
+case " $* " in *" --no-headless "*) cp "$FAKE_SCRAPLING_BODY" "$4";; esac
+EOF
+chmod +x "$SB/scrapling"
+out=$(WEB_UNLOCK_HEADFUL=1 DISPLAY=:99 FAKE_L0_BODY="$CF" FAKE_JINA_BODY="$RTE" FAKE_SCRAPLING_BODY="$GOODMD" fetch https://blocked.example.com/h); rc=$?
+[ $rc -eq 0 ] && [[ "$out" == "OK L1-scrapling-headed "* ]] && pass "WEB_UNLOCK_HEADFUL=1: headless Scrapling blocked -> Scrapling with a visible window" || fail "headed" "$out"
+out=$(DISPLAY=:99 FAKE_L0_BODY="$CF" FAKE_JINA_BODY="$RTE" FAKE_SCRAPLING_BODY="$GOODMD" fetch https://blocked.example.com/h); rc=$?
+[ $rc -eq 2 ] && [[ "$out" == *"headed Scrapling (set WEB_UNLOCK_HEADFUL=1)"* ]] && pass "visible-window rung is off by default and says how to turn it on" || fail "headed default off" "$out"
+if [ "$(uname -s)" != Darwin ]; then
+  out=$(env -u DISPLAY -u WAYLAND_DISPLAY WEB_UNLOCK_HEADFUL=1 FAKE_L0_BODY="$CF" FAKE_JINA_BODY="$RTE" FAKE_SCRAPLING_BODY="$GOODMD" PATH="$P" bash "$SK/bin/fetch.sh" https://blocked.example.com/h); rc=$?
+  [ $rc -eq 2 ] && [[ "$out" == *"headed Scrapling (no display"* ]] && pass "no display -> the visible-window rung is skipped and says why" || fail "headed no display" "$out"
+fi
 rm -f "$SB/scrapling"
 
 out=$(FAKE_L0_BODY="$CF" FAKE_JINA_BODY="$RTE" fetch https://blocked.example.com/c); rc=$?

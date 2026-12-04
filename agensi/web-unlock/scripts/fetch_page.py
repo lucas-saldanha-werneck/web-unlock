@@ -60,11 +60,20 @@ STRONG = [
     (re.compile(r"Warning:\s*Target URL returned error\s*(?:4\d\d|5\d\d)", _I), "reader-target-error", "reader"),
     (re.compile(r"\"name\":\s*\"AbuseAlleviationError\"|Anonymous access to domain [a-z0-9.-]+ blocked", _I),
      "reader-anonymous-blocked", "reader"),
+    (re.compile(r"(?:^|\n)\s*AssertionFailureError: Failed to goto \S"
+                r"|\"name\":\s*\"AssertionFailureError\"[\s\S]{0,400}Failed to goto \S", _I),
+     "reader-navigation-error", "reader"),
     (re.compile(r"we do not support this site|This website is no longer supported", _I), "provider-refused", "provider"),
     (re.compile(r"<title>\s*Access Denied\s*</title>|<h1[^>]*>\s*Access Denied\s*</h1>", _I), "access-denied", "generic"),
     (re.compile(r"(?:^|\n)HTTP/[0-9.]+\s+(?:401|403|406|429|451|503)\b", _I), "http-blocked-status", "http"),
     (re.compile(r"curl: \(22\) The requested URL returned error:?\s*(?:401|403|406|429|451|503)\b", _I),
      "http-blocked-status", "http"),
+]
+# Block pages a docs page or forum answer may quote: they count only when the visible text is short (under 2000
+# characters of HTML without scripts, or of plain text that is not JSON). Checked before STRONG.
+THIN_STRONG = [
+    (re.compile(r"Vercel Security Checkpoint|(^|\n)\s*We(?:'|\u2019)re verifying your browser\s*($|\n)", _I), "vercel-checkpoint", "vercel"),
+    (re.compile(r"The requested URL was rejected\. Please consult with your administrator|Your support ID is:\s*\d{6,}", _I), "f5-asm-block", "f5"),
 ]
 # Widget markers: ordinary pages embed these too (a contact form with a captcha), so they count only on a thin page.
 WIDGET = [
@@ -74,9 +83,24 @@ WIDGET = [
 ]
 SHORT_PAGE = re.compile(r"Too Many Requests|Rate limit exceeded|\bForbidden\b|Access Denied|Request blocked"
                         r"|Something went wrong|try again later|Service Unavailable", _I)
-PT_ERROR_WALL = re.compile(r"Ocorreu um erro\. Por favor, tente novamente", _I)
+# The service error sentence counts; its generic follow-up ("tente novamente ou volte mais tarde") alone does not.
+PT_ERROR_WALL = re.compile(r"Ocorreu um erro\. Por favor, tente novamente|ocorreu uma falha na utiliza[çc][ãa]o do servi[çc]o", _I)
 MERCADOLIVRE = re.compile(r"mercado ?li[bv]re", _I)
 BLOCKED_STATUS = (401, 403, 406, 429, 451, 503)
+# A sign-in page URL: a path segment that is exactly a login page name (/login, /signin, /accounts/login/,
+# /business/loginpage/, /p/ug-login-page/login.html, /ServiceLogin), /auth as the first segment (/auth, /auth/login),
+# or an accounts.* / login.* host. An article (/how-to-login-to-x) or a repository (github.com/supabase/auth) does not.
+LOGIN_SEGMENT = re.compile(r"^(?:login|log-in|signin|sign-in|sign_in|loginpage|servicelogin)(?:\.[a-z]+)?$", _I)
+
+
+def is_login_url(u):
+    m = re.match(r"https?://([^/?#\s]+)(/[^?#\s]*)?", u, _I)
+    if not m:
+        return False
+    if re.match(r"(?:accounts|login)\.", m.group(1), _I):
+        return True
+    segs = (m.group(2) or "").split("/")[1:]
+    return bool((segs and re.match(r"auth$", segs[0], _I)) or any(LOGIN_SEGMENT.search(seg) for seg in segs))
 
 
 def visible_text(t):
@@ -97,10 +121,35 @@ def detect(text, status=None, expect_page=False):
     if status and (status in BLOCKED_STATUS or (status >= 400 and expect_page)):
         return {"blocked": True, "reason": "http-%d" % status, "vendor": "http", "match": "status %d" % status}
     vis = visible_text(t) if re.search(r"<[a-z!/][^>]*>", t, _I) else None
+    page_text = vis if vis is not None else (None if re.match(r"\s*[\[{]", t) else t)
+    if page_text is not None and len(page_text) < 2000:
+        for rx, reason, vendor in THIN_STRONG:
+            m = rx.search(page_text)
+            if m:
+                return _hit(m, reason, vendor)
     for rx, reason, vendor in STRONG:
         m = rx.search(t) or (vis is not None and rx.search(vis))
         if m:
             return _hit(m, reason, vendor)
+    # r.jina.ai reply: header (Title / URL Source / Warning) then "Markdown Content:". An empty or near-empty body is
+    # no page, and its CAPTCHA warning on a thin body means the reader hit a challenge.
+    jh = re.search(r"(?:^|\n)URL Source:[^\n]*\n[\s\S]*?\nMarkdown Content:[ \t]*([\s\S]*)$", t)
+    if jh:
+        body = re.sub(r"\s+", " ", jh.group(1)).strip()
+        if re.search(r"Warning:\s*This page maybe requiring CAPTCHA", t, _I) and len(body) < 1500:
+            return {"blocked": True, "reason": "reader-captcha-warning", "vendor": "reader",
+                    "match": "Warning: This page maybe requiring CAPTCHA"}
+        if len(body) < 50:
+            return {"blocked": True, "reason": "reader-empty-content", "vendor": "reader",
+                    "match": "empty Markdown Content (%d chars)" % len(body)}
+        # Redirected to a sign-in page (Final URL /login?redirect_to=...): the login form, not the page.
+        # Not when the URL asked for was itself a sign-in page.
+        head = t[:jh.start(1)]
+        fu = re.search(r"(?:^|\n)Final URL:\s*(\S+)", head)
+        src = re.search(r"(?:^|\n)URL Source:\s*(\S+)", head)
+        if fu and is_login_url(fu.group(1)) and not (src and is_login_url(src.group(1))):
+            return {"blocked": True, "reason": "reader-login-redirect", "vendor": "reader",
+                    "match": ("Final URL: " + fu.group(1))[:80]}
     thin = len(vis) < 600 if vis is not None else len(t) < 2000
     if thin:
         for rx, reason, vendor in WIDGET:
@@ -110,7 +159,6 @@ def detect(text, status=None, expect_page=False):
     if vis is not None and len(t) > 10000 and len(vis) < 600:
         return {"blocked": True, "reason": "shell-page", "vendor": "structural",
                 "match": "%d bytes of HTML, %d visible chars" % (len(t), len(vis))}
-    page_text = vis if vis is not None else (None if re.match(r"\s*[\[{]", t) else t)
     if page_text is not None and len(page_text) < 2000:
         m = PT_ERROR_WALL.search(page_text)
         if m:
@@ -231,6 +279,9 @@ def save(path, data):
 
 
 def main(argv):
+    # A match can hold non-ASCII text (a Portuguese wall); Windows would print it in the ANSI code page when piped.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     if not argv or "-h" in argv or "--help" in argv:
         print(__doc__.strip())
         return 0 if argv else 1
