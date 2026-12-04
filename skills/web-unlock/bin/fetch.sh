@@ -58,10 +58,18 @@ deliver() { # $1 work file, $2 destination: copy or fail loudly (never "OK" for 
 SKIPPED=""
 skip() { SKIPPED="${SKIPPED:+$SKIPPED, }$1 ($2)"; }  # $1 rung, $2 why it did not run
 skipnote() { [ -n "$SKIPPED" ] && printf ' | skipped: %s' "$SKIPPED"; return 0; }
-TO="$(command -v timeout || command -v gtimeout || true)"  # about 60 s per optional rung when a timeout tool exists
+TO="$(command -v timeout || command -v gtimeout || true)"  # caps each rung below when a timeout tool exists
+# Seconds per optional rung (oc, curl_cffi, Lightpanda, Moli, Obscura, each Scrapling run, Firecrawl): whole seconds,
+# 10 to 3600; anything else ("90s", "5", empty) falls back to 60. Worst case with every rung installed and blocked:
+# 30 s (curl) + 60 s (r.jina.ai) + 90 s (Bright Data) + 8 x WEB_UNLOCK_RUNG_TIMEOUT, about 11 minutes at 60.
 RUNG_TIMEOUT="${WEB_UNLOCK_RUNG_TIMEOUT:-60}"
-opt_bin() { # $1 binary name, $2 override from env -> prints the path if usable
-  if [ -n "$2" ]; then [ -x "$2" ] && printf '%s' "$2"; else command -v "$1" 2>/dev/null; fi
+case "$RUNG_TIMEOUT" in ''|*[!0-9]*|?????*) RUNG_TIMEOUT=60;; esac
+RUNG_TIMEOUT=$((10#$RUNG_TIMEOUT)); { [ "$RUNG_TIMEOUT" -ge 10 ] && [ "$RUNG_TIMEOUT" -le 3600 ]; } || RUNG_TIMEOUT=60
+opt_bin() { # $1 binary name, $2 override from env -> prints the path if it is an executable file
+  if [ -n "$2" ]; then [ -f "$2" ] && [ -x "$2" ] && printf '%s' "$2"; else command -v "$1" 2>/dev/null; fi
+}
+html_dst() { # engines that save raw HTML: the default name (.md) gets .html, an -o you passed is used as is
+  if [ "$OUT_GIVEN" = 1 ]; then printf '%s' "$OUT"; else printf '%s' "${OUT%.md}.html"; fi
 }
 check() { # $1 file, $2 optional HTTP status -> 0 if the page is OK
   local r rc; r=$(node "$HERE/blocked" "$1" ${2:+--status "$2"} --expect-page 2>/dev/null); rc=$?
@@ -76,11 +84,12 @@ if ge L0 "$START" && ge "$STOP" L0; then
   # Only a complete transfer with a 2xx/3xx status is a page; an error page (404, 500...) moves on like a block.
   case "$code" in 2??|3??) ;; *) [ "$code" = 000 ] && REASON="BLOCKED:curl-failed (exit $crc)" || REASON="BLOCKED:http-$code";; esac
   if [ $crc -eq 0 ] && case "$code" in 2??|3??) true;; *) false;; esac && [ -s "$f" ] && check "$f" "$code"; then
-    # The default name ends in .md; plain HTTP gives HTML, so it gets .html. An -o you passed is used as is.
-    if [ "$OUT_GIVEN" = 1 ]; then dst="$OUT"; else dst="${OUT%.md}.html"; fi
+    # The default name ends in .md; plain HTTP gives HTML, so it gets .html (html_dst). An -o you passed is used as is.
+    dst="$(html_dst)"
     deliver "$f" "$dst"; echo "OK L0-curl $dst $(size "$f") http=$code"; exit 0
   fi
-  # curl_cffi: same request with a Chrome TLS/HTTP2 identity (only if the python found can import it).
+  # curl_cffi: same request with a Chrome TLS/HTTP2 identity (only if the python found can import it). No User-Agent
+  # is passed: impersonate="chrome" sends the one that matches its TLS fingerprint.
   if [ "${WEB_UNLOCK_NO_CURL_CFFI:-0}" = 1 ]; then skip curl_cffi "WEB_UNLOCK_NO_CURL_CFFI=1"
   elif [ -z "$PY" ]; then skip curl_cffi "no python on PATH"
   elif ! "$PY" -c 'import curl_cffi' >/dev/null 2>&1; then skip curl_cffi "python package curl_cffi not importable by $PY"
@@ -89,15 +98,15 @@ if ge L0 "$START" && ge "$STOP" L0; then
     code=$(${TO:+$TO $RUNG_TIMEOUT} "$PY" -c '
 import sys
 from curl_cffi import requests
-url, out, ua, lang = sys.argv[1:5]
-r = requests.get(url, impersonate="chrome", headers={"User-Agent": ua, "Accept-Language": lang}, timeout=30, allow_redirects=True, max_redirects=10)
+url, out, lang = sys.argv[1:4]
+r = requests.get(url, impersonate="chrome", headers={"Accept-Language": lang}, timeout=30, allow_redirects=True, max_redirects=10)
 open(out, "wb").write(r.content)
 print(r.status_code)
-' "$URL" "$f" "$UA" "$LANG_HDR" 2>/dev/null | tail -n 1)
+' "$URL" "$f" "$LANG_HDR" 2>/dev/null | tail -n 1)
     [ -n "$code" ] || code=000
     case "$code" in 2??|3??) ;; *) [ "$code" = 000 ] && REASON="BLOCKED:curl_cffi-failed" || REASON="BLOCKED:http-$code";; esac
     if case "$code" in 2??|3??) true;; *) false;; esac && [ -s "$f" ] && check "$f" "$code"; then
-      if [ "$OUT_GIVEN" = 1 ]; then dst="$OUT"; else dst="${OUT%.md}.html"; fi
+      dst="$(html_dst)"
       deliver "$f" "$dst"; echo "OK L0-curl_cffi $dst $(size "$f") http=$code"; exit 0
     fi
   fi
@@ -112,7 +121,7 @@ if ge L1 "$START" && ge "$STOP" L1; then
   elif ! oc --help 2>/dev/null | grep -q 'oc open'; then skip oc "installed but not the only-cli oc"
   else
     LAST=L1-oc; f="$WORK/L1.oc.md"
-    OC_HOME="$TMP/oc-home" ${TO:+$TO 60} oc raw "$URL" >"$f" 2>"$WORK/oc.err"; ocrc=$?
+    OC_HOME="$TMP/oc-home" ${TO:+$TO $RUNG_TIMEOUT} oc raw "$URL" >"$f" 2>"$WORK/oc.err"; ocrc=$?
     if [ "$ocrc" -eq 0 ] && [ -s "$f" ] && check "$f"; then deliver "$f" "$OUT"; echo "OK L1-oc $OUT $(size "$f")"; exit 0; fi
     [ "$ocrc" -eq 2 ] && REASON="BLOCKED:oc-no-readable-text (JavaScript-only page, challenge or wall)"
   fi
@@ -135,7 +144,7 @@ if ge L1 "$START" && ge "$STOP" L1; then
   else
     LAST=L1-moli; f="$WORK/L1.moli.html"; rm -f "$f"
     ${TO:+$TO $RUNG_TIMEOUT} "$MOB" fetch --dump html --wait "done" -t $(( (RUNG_TIMEOUT - 5) * 1000 )) -A "$UA" -H "Accept-Language: $LANG_HDR" "$URL" >"$f" 2>"$WORK/moli.err" || true
-    if [ -s "$f" ] && check "$f"; then deliver "$f" "$OUT"; echo "OK L1-moli $OUT $(size "$f")"; exit 0; fi
+    if [ -s "$f" ] && check "$f"; then dst="$(html_dst)"; deliver "$f" "$dst"; echo "OK L1-moli $dst $(size "$f")"; exit 0; fi
   fi
   # Obscura
   if [ "${WEB_UNLOCK_NO_OBSCURA:-0}" = 1 ]; then skip obscura "WEB_UNLOCK_NO_OBSCURA=1"
@@ -143,7 +152,7 @@ if ge L1 "$START" && ge "$STOP" L1; then
   else
     LAST=L1-obscura; f="$WORK/L1.obscura.html"; rm -f "$f"
     ${TO:+$TO $RUNG_TIMEOUT} "$OBB" fetch --stealth --dump html --timeout $((RUNG_TIMEOUT - 5)) -q --user-agent "$UA" "$URL" >"$f" 2>"$WORK/obscura.err" || true
-    if [ -s "$f" ] && check "$f"; then deliver "$f" "$OUT"; echo "OK L1-obscura $OUT $(size "$f")"; exit 0; fi
+    if [ -s "$f" ] && check "$f"; then dst="$(html_dst)"; deliver "$f" "$dst"; echo "OK L1-obscura $dst $(size "$f")"; exit 0; fi
   fi
 
   if [ "${WEB_UNLOCK_NO_SCRAPLING:-0}" = 1 ]; then skip scrapling "WEB_UNLOCK_NO_SCRAPLING=1"; skip "headed Scrapling" "WEB_UNLOCK_NO_SCRAPLING=1"
@@ -166,7 +175,7 @@ if ge L1 "$START" && ge "$STOP" L1; then
   elif ! command -v firecrawl >/dev/null; then skip firecrawl "not installed"
   else
     LAST=L1-firecrawl; f="$WORK/L1.fc.md"; rm -f "$f"
-    firecrawl scrape "$URL" --format markdown --only-main-content -o "$f" >/dev/null 2>"$WORK/fc.err" || true
+    ${TO:+$TO $RUNG_TIMEOUT} firecrawl scrape "$URL" --format markdown --only-main-content -o "$f" >/dev/null 2>"$WORK/fc.err" || true
     if [ -s "$f" ] && check "$f"; then deliver "$f" "$OUT"; echo "OK L1-firecrawl $OUT $(size "$f")"; exit 0; fi
     grep -qi "do not support\|no longer supported" "$WORK/fc.err" 2>/dev/null && REASON="BLOCKED:provider-refused (firecrawl)"
   fi
