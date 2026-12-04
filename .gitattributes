@@ -1,1 +1,4 @@
 skills/web-unlock/env.default text eol=lf
+skills/web-unlock/remote/** text eol=lf
+skills/web-unlock/lib/remote.sh text eol=lf
+skills/web-unlock/bin/remote.sh text eol=lf

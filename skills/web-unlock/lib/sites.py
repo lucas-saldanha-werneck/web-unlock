@@ -10,6 +10,8 @@ Usage: sites.py <bundled> <yours or ""> merged          the merged registry as J
        sites.py <bundled> <yours or ""> lookup <host>   the entries for a host, its parent domains and *.domain
                                                         (alias_of followed), one JSON line each, with "key"
        sites.py <bundled> <yours or ""> route <host>    "route: how" of the first match with a route (fetch.sh)
+       sites.py <bundled> <yours or ""> via <host>      the "via" of the first match that has one, e.g. "proxy"
+                                                        (fetch.sh, server mode: go straight to the proxy pass)
        sites.py <bundled> <yours or ""> count           "<yours> <merged>" host counts
 A file that is missing or unreadable counts as empty; a file without "hosts" is read as a flat host map (as
 web-unlock-guard does). Keys starting with "_" are notes, not hosts.
@@ -68,12 +70,15 @@ def main(argv):
         print(json.dumps({"hosts": hosts}, ensure_ascii=False, indent=1))
     elif cmd == "count":
         print(len(hosts_of(yours)), len(hosts))
-    elif cmd in ("lookup", "route") and len(argv) > 3:
+    elif cmd in ("lookup", "route", "via") and len(argv) > 3:
         for k, e in lookup(hosts, argv[3]):
             if cmd == "lookup":
                 print(json.dumps(dict(e, key=k), ensure_ascii=False))
-            elif e.get("route"):
+            elif cmd == "route" and e.get("route"):
                 print("%s: %s" % (e["route"], e.get("how", "")))
+                break
+            elif cmd == "via" and isinstance(e.get("via"), str) and e["via"]:
+                print(e["via"])
                 break
     else:
         print(__doc__, file=sys.stderr)

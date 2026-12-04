@@ -2,7 +2,7 @@
 name: web-unlock
 description: >-
   Second step of web access, for when a normal fetch or search failed or was not enough. Use when a page comes back blocked or empty ("Just a moment", "Verify you are human", 403/429, captcha, authwall, a JavaScript shell, r.jina.ai "Warning - Target URL returned error"), when the target is a site that needs the user's login, when a host is already listed in sites.json, when a real Chrome must be driven, or before concluding "it does not exist" or publishing a price list or search-based table. Also when the user says "the site blocked it", "log into the account on X", "force the read", "use the real Chrome". Not the first step: plain page reads and searches start with the normal tools (WebFetch, WebSearch, curl).
-version: "0.3.10"
+version: "0.4.0"
 metadata:
   author: Lucas Saldanha Werneck <lucas@2olhares.com>
   tags: [web, scraping, anti-bot, browser]
@@ -92,6 +92,16 @@ Scrapling headless 111. DataDome and Cloudflare WAF IP blocks fail every local r
 | C | L2 unlock | the route from `sites.json` (a site-specific scraper or API), or Bright Data Web Unlocker (`BRIGHTDATA_API_KEY` + `BRIGHTDATA_UNLOCKER_ZONE`) |
 | D | Cloud browser (if you have a key) | Kernel, Browser Use or similar: stealth and proxy in the cloud, almost no local memory |
 
+**Optional server mode** (only if the user set `WEB_UNLOCK_REMOTE` or `WEB_UNLOCK_PROXY`; otherwise none of this
+applies): `fetch.sh` runs the same ladder on the user's server over ssh (pass 1), then curl, curl_cffi and Scrapling
+through a proxy (pass 2, limited per host and hour), then on this computer (pass 3), then L2 here (keys never leave
+this computer). The OK line ends with `via=remote`, `via=remote+proxy`, `via=local` or `via=local+proxy`; the
+BLOCKED line adds `| passes: ...`. **`FAILED ... (infra)` is never a block**: ssh down, a timeout, a busy server
+or a proxy that is down say nothing about the site. Never record it in `sites.json`, and do not tell the user the
+site blocks. `bin/remote.sh test <url>` runs one server pass; `bin/remote.sh status` shows the server's tools and
+exit IPs. `chrome-real.sh` with `CHROME_REAL_REMOTE=1` runs route D's Chrome on the server instead (same port
+9223 here, through an ssh tunnel; `chrome-real.sh login` opens the server's screen over VNC).
+
 **Scrapling's boundary:** it passes **Cloudflare**, it does **not** solve captchas (reCAPTCHA, hCaptcha,
 GeeTest), and it is not for logged-in sites. Those go to P3.
 
@@ -142,6 +152,11 @@ A new route worked or failed -> update the user's `sites.json` (host, tags, rout
 Without that the next session rediscovers it. Write to the `sites.json` in the user's folder (run
 `bin/user-config.sh --init` first if it does not exist), never to the plugin folder, which updates overwrite.
 Add or replace only that host's entry under `"hosts"`: the bundled hosts already apply.
+Server mode: when a host opened **only** through the proxy pass (`via=remote+proxy` or `via=local+proxy`, after the
+direct pass blocked), add `"via": "proxy"` to its entry so `fetch.sh` goes straight to the proxy next time. Your
+entry replaces the bundled one whole, so **merge**: read the current entry with `bin/sites <host>`, keep its
+fields (route, how, tags) and add `via`. If the host is an `alias_of` another key, write `via` on the target entry.
+Never write `via` or any route from a `FAILED ... (infra)` line.
 
 ## Prerequisites
 - `bash`, `curl`, `node` 22+ and `python3`.
@@ -151,6 +166,7 @@ Add or replace only that host's entry under `"hosts"`: the bundled hosts already
 - Detection works on text patterns: an unknown block page reads as OK, and a page that quotes a block signature can read as blocked.
 - Free endpoints (r.jina.ai, the Exa MCP) rate-limit parallel calls; run them one at a time.
 - `chrome-real.sh` runs on macOS and Linux only; on Linux it was never run against a real Chrome.
+- Server mode (`bin/remote.sh`, `CHROME_REAL_REMOTE=1`) was tested with a fake ssh in CI, not yet against a real server.
 
 ## Troubleshooting
 - `fetch.sh` prints `BLOCKED ... L2 unavailable`: there is no Bright Data key or zone; follow the next steps it prints, or move to the browser routes.

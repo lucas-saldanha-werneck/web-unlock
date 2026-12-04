@@ -2,6 +2,38 @@
 
 All notable changes to this plugin. Versions follow `.claude-plugin/plugin.json`.
 
+## 0.4.0 (2026-12-03)
+
+- Optional server mode, off unless `WEB_UNLOCK_REMOTE` or `WEB_UNLOCK_PROXY` is set (off = the same output as
+  0.3.10, checked byte for byte in the tests). `fetch.sh` runs passes: the L0-L1 ladder on your server over ssh,
+  then curl / curl_cffi / Scrapling through a proxy (`WEB_UNLOCK_REMOTE_PROXY` on the server or `WEB_UNLOCK_PROXY`
+  here, `WEB_UNLOCK_PROXY_LIMIT` per host and hour), then this computer (`WEB_UNLOCK_REMOTE_LOCAL`), then L2 here.
+  `WEB_UNLOCK_PASS_BUDGET` seconds per pass (30); only http(s) URLs; OK lines end with `via=...`; infrastructure
+  failures (ssh, timeout, busy server, cut transfer, proxy down) are `FAILED ... (infra)`, never BLOCKED.
+- The code travels with each call (a bundle on stdin with the URL and the proxy), ssh runs with `env -i`, and the
+  server-side runner forces `WEB_UNLOCK_ENV=/dev/null` and `WEB_UNLOCK_ROLE=runner`: no key leaves your computer.
+- New `bin/remote.sh` (`setup <server> [--docker] [--chrome]`, `status`, `test <url>`), `remote/runner.sh`, a
+  tools-only Docker image and a logged-in Chrome image (Chrome stable, Xvfb, VNC; CDP and VNC on the server's
+  127.0.0.1 only, ssh tunnel, stops after 15 min unused, `--memory=1500m`). Firewall rules are printed, never applied.
+- `chrome-real.sh`: `CHROME_REAL_REMOTE=1` runs the automation Chrome on the server; new `vnc-password`.
+- `sites.json`: a `"via": "proxy"` field (read by `fetch.sh`, `lib/sites.py via <host>`); SKILL.md says how to
+  merge it into an existing entry.
+- Tests: a fake ssh first on PATH, and every `WEB_UNLOCK_*` / `CHROME_REAL_*` variable cleared at the start.
+- Server Chrome: `cdp.mjs` never closes the last tab (Chrome on Linux quits when its last tab closes, so the first
+  `cdp.mjs` call stopped the server's Chrome), and the container closes Chrome's tabs before TERM, on stop and when
+  idle, so a login made just before `chrome-real.sh stop` is written to the profile.
+- Shared servers: both containers run with `--oom-score-adj 1000`, so if the server runs out of memory the kernel
+  stops them before anything else on it, and `chrome-real.sh start` refuses to start the Chrome container when the
+  server has less free memory than `WEB_UNLOCK_REMOTE_CHROME_MIN_MB` (1536).
+- Review fixes: the containers use public DNS servers (`WEB_UNLOCK_REMOTE_DNS`, default `1.1.1.1 8.8.8.8`) so
+  the printed firewall rules cannot cut DNS, and the printed checks include DNS; inside a pass, no HTTP status and
+  no detector verdict (DNS down, `node` missing, a proxy answering 407) is `FAILED ... (infra)`, not BLOCKED;
+  `--start L2` with server mode on is BLOCKED (exit 2) again; the local proxy pass keeps the proxy off command
+  lines; `setup` masks a proxy password and `--chrome` refuses a proxy with one; browser rungs close the lock's
+  descriptor, and a busy browser slot skips only the browser rungs (10 s wait) instead of failing the pass; the
+  Chrome container runs with `--cap-drop ALL`, CDP/VNC bound to its own address and CDP to the gateway only;
+  `remote.sh test -o` without a file no longer loops; proxy lines are printed only with a proxy, no ip6tables line.
+
 ## 0.3.10 (2026-12-03)
 
 - `fetch.sh`: new optional rungs, chosen from a measured test (177 real sites, 2 rounds, 9 methods). L0 adds curl_cffi (Chrome TLS identity, when the python found can import it). L1 adds Lightpanda, Moli and Obscura (when installed) after r.jina.ai, and, opt-in with `WEB_UNLOCK_HEADFUL=1`, Scrapling with a visible window after headless Scrapling (see below).
