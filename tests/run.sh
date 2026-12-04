@@ -53,6 +53,7 @@ chmod +x "$T/sshbin/ssh"
 export PATH="$T/sshbin:$PATH"
 export HOME="$T/home" USERPROFILE="$T/home" TMPDIR="$T/tmp" WEB_UNLOCK_TMP="$T/tmp/web-unlock"
 mkdir -p "$HOME" "$TMPDIR"
+unset WEB_UNLOCK_RUNG_TIMEOUT WEB_UNLOCK_HEADFUL WEB_UNLOCK_LIGHTPANDA WEB_UNLOCK_MOLI WEB_UNLOCK_OBSCURA WEB_UNLOCK_UA
 unset CLAUDE_CONFIG_DIR WEB_UNLOCK_SITES WEB_UNLOCK_ENV WEB_UNLOCK_HOME WEB_UNLOCK_SEARCH_ORDER EXA_API_KEY SERPER_API_KEY JINA_API_KEY BRIGHTDATA_API_KEY BRIGHTDATA_UNLOCKER_ZONE
 DUMMY="dummy-value"   # stands in for an API key; the fakes never check it
 # A path node sees the same way bash does. Git Bash leaves a /tmp/... path that runs through a regular file
@@ -148,6 +149,9 @@ P="$T/sshbin:$SB:/usr/bin:/bin"
 S="$ROOT/tests/samples"
 GOOD="$S/ok-docs-page.html"; GOODMD="$S/ok-prose-mentions-captcha.md"
 CF="$S/cloudflare-just-a-moment.html"; RTE="$S/reader-target-error.txt"
+# The curl_cffi rung would reach the network if the host python has curl_cffi: off for every fetch.sh run here,
+# except the test below that turns it on with a fake curl_cffi module.
+export WEB_UNLOCK_NO_CURL_CFFI=1
 fetch() { env PATH="$P" bash "$SK/bin/fetch.sh" "$@"; }
 
 echo "== fetch.sh =="
@@ -178,6 +182,24 @@ out=$(FAKE_L0_BODY="$CF" FAKE_JINA_BODY="$RTE" fetch https://blocked.example.com
   && pass "missing optional tools: each rung is skipped and named in the BLOCKED line" || fail "optional rungs skipped" "$out"
 out=$(WEB_UNLOCK_NO_CURL_CFFI=1 FAKE_L0_BODY="$CF" FAKE_JINA_BODY="$RTE" fetch https://blocked.example.com/opt)
 [[ "$out" == *"curl_cffi (WEB_UNLOCK_NO_CURL_CFFI=1)"* ]] && pass "WEB_UNLOCK_NO_CURL_CFFI=1 skips curl_cffi" || fail "no curl_cffi" "$out"
+# curl_cffi rung with a fake module first on PYTHONPATH (no network): the page it returns names what it was given.
+mkdir -p "$T/pybin" "$T/pyfake/curl_cffi"
+printf '#!/bin/sh\nexec "%s" "$@"\n' "$PY" > "$T/pybin/python3"; chmod +x "$T/pybin/python3"
+: > "$T/pyfake/curl_cffi/__init__.py"
+cat > "$T/pyfake/curl_cffi/requests.py" <<'PYEOF'
+class _R:
+    status_code = 200
+def get(url, impersonate=None, headers=None, **kw):
+    r = _R()
+    body = "<html><head><title>Hooks</title></head><body><!-- impersonate=%s headers=%s --><h1>Hooks</h1><p>" % (impersonate, ",".join(sorted(headers or {})))
+    r.content = (body + "Hooks run shell commands at fixed points of a session. " * 20 + "</p></body></html>").encode()
+    return r
+PYEOF
+out=$(env WEB_UNLOCK_NO_CURL_CFFI=0 PYTHONPATH="$(wp "$T/pyfake")" FAKE_L0_BODY="$CF" FAKE_JINA_BODY="$RTE" PATH="$T/pybin:$P" bash "$SK/bin/fetch.sh" https://blocked.example.com/cffi); rc=$?
+f=$(printf '%s' "$out" | awk '{print $3}')
+[ $rc -eq 0 ] && [[ "$out" == "OK L0-curl_cffi "*".html "* ]] && grep -q 'impersonate=chrome headers=Accept-Language -->' "$f" 2>/dev/null \
+  && pass "curl_cffi answers after plain curl is blocked: impersonate=chrome, no fixed User-Agent, saved as .html" \
+  || fail "curl_cffi rung" "$out | $(head -c 160 "$f" 2>/dev/null)"
 for tool in lightpanda moli obscura; do
   up=$(printf '%s' "$tool" | tr 'a-z' 'A-Z')
   printf '#!/bin/sh\ncat "$FAKE_%s_BODY"\n' "$up" > "$SB/$tool"; chmod +x "$SB/$tool"
@@ -189,6 +211,20 @@ for tool in lightpanda moli obscura; do
   out=$(env "WEB_UNLOCK_$up=$T/$tool.fake" "FAKE_${up}_BODY=$GOODMD" FAKE_L0_BODY="$CF" FAKE_JINA_BODY="$RTE" PATH="$P" bash "$SK/bin/fetch.sh" https://blocked.example.com/opt); rc=$?
   [ $rc -eq 0 ] && [[ "$out" == "OK L1-$tool "* ]] && pass "WEB_UNLOCK_$up points to the $tool binary" || fail "override $tool" "$out"
 done
+# WEB_UNLOCK_RUNG_TIMEOUT: a bad value ("90s", "5") falls back to 60 instead of breaking the arithmetic; Moli and
+# Obscura save HTML, so the default output name gets .html. An override that is a folder is not a binary.
+printf '#!/bin/sh\necho "$@" > "$FAKE_ARGS"\ncat "$FAKE_BODY"\n' > "$SB/moli"; cp "$SB/moli" "$SB/obscura"; chmod +x "$SB/moli" "$SB/obscura"
+for case_ in "moli:90s:-t 55000" "moli:120:-t 115000" "obscura:5:--timeout 55"; do
+  tool=${case_%%:*}; rest=${case_#*:}; val=${rest%%:*}; want=${rest#*:}; : > "$T/rung.args"
+  nomoli=0; [ "$tool" = obscura ] && nomoli=1
+  out=$(env WEB_UNLOCK_NO_MOLI=$nomoli WEB_UNLOCK_RUNG_TIMEOUT="$val" FAKE_ARGS="$T/rung.args" FAKE_BODY="$GOOD" \
+        FAKE_L0_BODY="$CF" FAKE_JINA_BODY="$RTE" PATH="$P" bash "$SK/bin/fetch.sh" https://blocked.example.com/to); rc=$?
+  [ $rc -eq 0 ] && [[ "$out" == "OK L1-$tool "*".html "* ]] && grep -q -- "$want " "$T/rung.args" \
+    && pass "WEB_UNLOCK_RUNG_TIMEOUT=$val -> $tool gets $want, HTML saved as .html" || fail "rung timeout $tool $val" "$out | $(cat "$T/rung.args")"
+done
+rm -f "$SB/moli" "$SB/obscura"
+out=$(WEB_UNLOCK_MOLI="$T" FAKE_L0_BODY="$CF" FAKE_JINA_BODY="$RTE" fetch https://blocked.example.com/opt); rc=$?
+[ $rc -eq 2 ] && [[ "$out" == *"moli (not installed"* ]] && pass "WEB_UNLOCK_MOLI pointing to a folder is not taken as the binary" || fail "opt_bin folder" "$out"
 # headed Scrapling: the fake writes a page only when asked for a visible window (--no-headless)
 cat > "$SB/scrapling" <<'EOF'
 #!/usr/bin/env bash

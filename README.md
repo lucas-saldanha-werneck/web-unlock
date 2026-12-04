@@ -140,7 +140,7 @@ the environment wins over the file. These settings reach this skill's scripts on
 | `WEB_UNLOCK_NO_CURL_CFFI`, `_NO_OC`, `_NO_LIGHTPANDA`, `_NO_MOLI`, `_NO_OBSCURA`, `_NO_FIRECRAWL` | unset | `1` skips that rung of `fetch.sh` |
 | `WEB_UNLOCK_HEADFUL` | unset | `1` turns ON the Scrapling run with a visible browser window (needs a display; off by default so no window opens unasked) |
 | `WEB_UNLOCK_LIGHTPANDA`, `WEB_UNLOCK_MOLI`, `WEB_UNLOCK_OBSCURA` | binary on `PATH` | Path to that binary when it is not on `PATH` |
-| `WEB_UNLOCK_RUNG_TIMEOUT` | `60` | Seconds per optional rung (needs `timeout` or `gtimeout`) |
+| `WEB_UNLOCK_RUNG_TIMEOUT` | `60` | Seconds per optional rung, whole seconds from 10 to 3600, anything else means 60 (needs `timeout` or `gtimeout`) |
 | `CHROME_REAL_PORT` | `9223` | CDP port of the automation Chrome (9222 is usually your main Chrome's) |
 | `CHROME_REAL_PROFILE` | `~/.chrome-automation-profile` | Its profile folder. Refuses your real Chrome profile |
 | `CHROME_REAL_APP` | macOS: Chrome Beta if installed, else Chrome. Linux: first of google-chrome-beta, google-chrome, chromium | Browser to launch |

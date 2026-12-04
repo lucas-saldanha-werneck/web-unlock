@@ -50,11 +50,9 @@ STRONG = [
     (re.compile(r"Enable JavaScript and cookies to continue", _I), "cloudflare-js-challenge", "cloudflare"),
     (re.compile(r"captcha-delivery\.com", _I), "datadome", "datadome"),
     (re.compile(r"_pxAppId|px-captcha", _I), "perimeterx", "perimeterx"),
-    (re.compile(r"Vercel Security Checkpoint|(^|\n)\s*We(?:'|\u2019)re verifying your browser\s*($|\n)", _I), "vercel-checkpoint", "vercel"),
     (re.compile(r"\bKPSDK\b"), "kasada", "kasada"),
     (re.compile(r"_Incapsula_Resource|Incapsula incident ID", _I), "incapsula", "imperva"),
     (re.compile(r"Access Denied.{0,200}Reference #[0-9a-f.]+", _I | re.S), "akamai-block", "akamai"),
-    (re.compile(r"The requested URL was rejected\. Please consult with your administrator|Your support ID is:\s*\d{6,}", _I), "f5-asm-block", "f5"),
     (re.compile(r"Hubo un error accediendo a esta pagina", _I), "mercadolibre-error-wall", "mercadolibre"),
     (re.compile(r"Por segurança, complete esta etapa", _I), "mercadolibre-captcha-wall", "mercadolibre"),
     (re.compile(r"Para continuar, acesse sua conta", _I), "mercadolibre-login-wall", "mercadolibre"),
@@ -71,6 +69,12 @@ STRONG = [
     (re.compile(r"curl: \(22\) The requested URL returned error:?\s*(?:401|403|406|429|451|503)\b", _I),
      "http-blocked-status", "http"),
 ]
+# Block pages a docs page or forum answer may quote: they count only when the visible text is short (under 2000
+# characters of HTML without scripts, or of plain text that is not JSON). Checked before STRONG.
+THIN_STRONG = [
+    (re.compile(r"Vercel Security Checkpoint|(^|\n)\s*We(?:'|\u2019)re verifying your browser\s*($|\n)", _I), "vercel-checkpoint", "vercel"),
+    (re.compile(r"The requested URL was rejected\. Please consult with your administrator|Your support ID is:\s*\d{6,}", _I), "f5-asm-block", "f5"),
+]
 # Widget markers: ordinary pages embed these too (a contact form with a captcha), so they count only on a thin page.
 WIDGET = [
     (re.compile(r"Verify you are human|Widget containing a Cloudflare security challenge", _I), "cloudflare-turnstile", "cloudflare"),
@@ -79,18 +83,24 @@ WIDGET = [
 ]
 SHORT_PAGE = re.compile(r"Too Many Requests|Rate limit exceeded|\bForbidden\b|Access Denied|Request blocked"
                         r"|Something went wrong|try again later|Service Unavailable", _I)
-PT_ERROR_WALL = re.compile(r"Ocorreu um erro\. Por favor, tente novamente"
-                           r"|ocorreu uma falha na utiliza[çc][ãa]o do servi[çc]o|tente novamente ou volte mais tarde", _I)
+# The service error sentence counts; its generic follow-up ("tente novamente ou volte mais tarde") alone does not.
+PT_ERROR_WALL = re.compile(r"Ocorreu um erro\. Por favor, tente novamente|ocorreu uma falha na utiliza[çc][ãa]o do servi[çc]o", _I)
 MERCADOLIVRE = re.compile(r"mercado ?li[bv]re", _I)
 BLOCKED_STATUS = (401, 403, 406, 429, 451, 503)
-# A sign-in page URL: a path segment that is a login page name (/login, /signin, /accounts/login/, /auth,
-# /business/loginpage/, /p/ug-login-page/login.html). An article such as /how-to-login-to-x does not count.
-LOGIN_SEGMENT = re.compile(r"^(?:[a-z]+-)?(?:login|log-in|signin|sign-in|sign_in|loginpage)(?:-page)?(?:\.[a-z]+)?$|^auth$", _I)
+# A sign-in page URL: a path segment that is exactly a login page name (/login, /signin, /accounts/login/,
+# /business/loginpage/, /p/ug-login-page/login.html, /ServiceLogin), /auth as the first segment (/auth, /auth/login),
+# or an accounts.* / login.* host. An article (/how-to-login-to-x) or a repository (github.com/supabase/auth) does not.
+LOGIN_SEGMENT = re.compile(r"^(?:login|log-in|signin|sign-in|sign_in|loginpage|servicelogin)(?:\.[a-z]+)?$", _I)
 
 
 def is_login_url(u):
-    m = re.match(r"https?://[^/?#\s]+(/[^?#\s]*)?", u, _I)
-    return bool(m and m.group(1) and any(LOGIN_SEGMENT.search(seg) for seg in m.group(1).split("/")))
+    m = re.match(r"https?://([^/?#\s]+)(/[^?#\s]*)?", u, _I)
+    if not m:
+        return False
+    if re.match(r"(?:accounts|login)\.", m.group(1), _I):
+        return True
+    segs = (m.group(2) or "").split("/")[1:]
+    return bool((segs and re.match(r"auth$", segs[0], _I)) or any(LOGIN_SEGMENT.search(seg) for seg in segs))
 
 
 def visible_text(t):
@@ -111,6 +121,12 @@ def detect(text, status=None, expect_page=False):
     if status and (status in BLOCKED_STATUS or (status >= 400 and expect_page)):
         return {"blocked": True, "reason": "http-%d" % status, "vendor": "http", "match": "status %d" % status}
     vis = visible_text(t) if re.search(r"<[a-z!/][^>]*>", t, _I) else None
+    page_text = vis if vis is not None else (None if re.match(r"\s*[\[{]", t) else t)
+    if page_text is not None and len(page_text) < 2000:
+        for rx, reason, vendor in THIN_STRONG:
+            m = rx.search(page_text)
+            if m:
+                return _hit(m, reason, vendor)
     for rx, reason, vendor in STRONG:
         m = rx.search(t) or (vis is not None and rx.search(vis))
         if m:
@@ -143,7 +159,6 @@ def detect(text, status=None, expect_page=False):
     if vis is not None and len(t) > 10000 and len(vis) < 600:
         return {"blocked": True, "reason": "shell-page", "vendor": "structural",
                 "match": "%d bytes of HTML, %d visible chars" % (len(t), len(vis))}
-    page_text = vis if vis is not None else (None if re.match(r"\s*[\[{]", t) else t)
     if page_text is not None and len(page_text) < 2000:
         m = PT_ERROR_WALL.search(page_text)
         if m:
