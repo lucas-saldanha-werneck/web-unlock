@@ -886,6 +886,19 @@ o2=$(env PATH="$P" WEB_UNLOCK_REMOTE_DNS='1.1.1.1;reboot' bash "$SK/bin/remote.s
 [ "$g1" = 1 ] && [ $r2 -eq 1 ] && [[ "$o2" == REFUSED* ]] && [ "$(ssh_calls)" = "$n0" ] \
   && pass "WEB_UNLOCK_REMOTE_DNS overrides the DNS servers; anything but IP addresses is refused before ssh" || fail "dns override" "$o1 | $o2"
 
+# 13.1b WEB_UNLOCK_REMOTE_TZ: -e TZ=<zone> on the Chrome container only when set; a bad name is refused before ssh.
+ssh_reset
+env PATH="$P" bash "$SK/bin/remote.sh" setup testsrv --docker --chrome >/dev/null 2>&1
+t0=$(cat "$SSHLOG/stdin.1" 2>/dev/null)
+ssh_reset
+env PATH="$P" WEB_UNLOCK_REMOTE_TZ="America/Sao_Paulo" bash "$SK/bin/remote.sh" setup testsrv --docker --chrome >/dev/null 2>&1
+t1=$(cat "$SSHLOG/stdin.1" 2>/dev/null)
+n0=$(ssh_calls)
+o2=$(env PATH="$P" WEB_UNLOCK_REMOTE_TZ='UTC;reboot' bash "$SK/bin/remote.sh" setup testsrv --docker --chrome 2>&1); r2=$?
+[[ "$t0" == *"TZOPT=''"* ]] && [[ "$t1" == *"TZOPT='-e TZ=America/Sao_Paulo'"* ]] && [[ "$t1" == *'$TZOPT -e CHROME_PROXY'* ]] \
+  && [ $r2 -eq 1 ] && [[ "$o2" == REFUSED* ]] && [ "$(ssh_calls)" = "$n0" ] \
+  && pass "WEB_UNLOCK_REMOTE_TZ adds -e TZ=<zone> to the Chrome container only when set; a bad name is refused before ssh" || fail "tz option" "$t0 | $o2"
+
 # 13.2 A pass where no step got an answer from the site (DNS/network down, node missing, proxy 407) is infra.
 ssh_reset
 out=$(WEB_UNLOCK_ROLE=runner FAKE_L0_FAIL=1 fetch https://nodns.example.org/a --stop L1); rc=$?
