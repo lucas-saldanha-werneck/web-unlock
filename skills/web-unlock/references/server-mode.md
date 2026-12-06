@@ -1,0 +1,38 @@
+# Server mode and the fetch cascade (details)
+
+Read this only when `WEB_UNLOCK_REMOTE` or `WEB_UNLOCK_PROXY` is set, or when you need to know which rung of the
+`fetch.sh` cascade does what.
+
+## Server mode
+`fetch.sh` runs the same ladder on the user's server over ssh (pass 1), then curl, curl_cffi and Scrapling
+through a proxy (pass 2, limited per host and hour), then on this computer (pass 3), then L2 here (keys never
+leave this computer). The OK line ends with `via=remote`, `via=remote+proxy`, `via=local` or `via=local+proxy`;
+the BLOCKED line adds `| passes: ...`. **`FAILED ... (infra)` is never a block**: ssh down, a timeout, a busy
+server or a proxy that is down say nothing about the site. Never record it in `sites.json`, and do not tell the
+user the site blocks.
+- `bin/remote.sh test <url>` runs one server pass; `bin/remote.sh status` shows the server's tools and exit IPs.
+- `chrome-real.sh` with `CHROME_REAL_REMOTE=1` runs route D's Chrome on the server instead (same port 9223 here,
+  through an ssh tunnel; `chrome-real.sh login` opens the server's screen over VNC).
+- When a host opened **only** through the proxy pass (`via=remote+proxy` or `via=local+proxy`, after the direct
+  pass blocked), add `"via": "proxy"` to its entry in the user's `sites.json` so `fetch.sh` goes straight to
+  the proxy next time. The user's entry replaces the bundled one whole, so **merge**: read the current entry
+  with `bin/sites <host>`, keep its fields (route, how, tags) and add `via`. If the host is an `alias_of`
+  another key, write `via` on the target entry. Never write `via` or any route from a `FAILED ... (infra)` line.
+
+## Cascade rungs (`fetch.sh`)
+Order: curl -> curl_cffi -> oc -> r.jina.ai -> Lightpanda -> Moli -> Obscura -> Scrapling headless -> Scrapling
+with a visible window (opt-in) -> Firecrawl -> L2. Measured 2026-12-03 on 155 reachable sites: curl 65,
+curl_cffi 94, r.jina.ai 100, Lightpanda 93, Moli 97, Obscura 106, real Chrome 109, Scrapling headless 111.
+DataDome and Cloudflare WAF IP blocks fail every local rung: they go to L2.
+- curl_cffi (Chrome TLS, if it imports): skip with `WEB_UNLOCK_NO_CURL_CFFI=1`.
+- `oc raw <url>` ([only-cli](https://github.com/only-cli/oc): `npm install -g --allow-scripts=koffi @only-cli/oc`):
+  exit 2 = no readable text (JavaScript-only page, challenge, wall). Read Indeed behind Cloudflare where
+  r.jina.ai got the challenge page.
+- `lightpanda fetch --dump markdown` (sends no User-Agent), `moli fetch`, `obscura fetch`: binaries from `PATH`
+  or `WEB_UNLOCK_LIGHTPANDA` / `_MOLI` / `_OBSCURA`; each off with `WEB_UNLOCK_NO_<NAME>=1`.
+- Scrapling: `scrapling extract fetch <url> <file.md> --solve-cloudflare`; free, local, passes Cloudflare
+  Turnstile and interstitials with a spoofed TLS fingerprint; try it before paid services. If it asks for a
+  browser install, run `scrapling install --force`. With `WEB_UNLOCK_HEADFUL=1` (macOS, or `DISPLAY` /
+  `WAYLAND_DISPLAY` set) it adds `--no-headless`: a window opens for a few seconds; passed Turnstile / Imperva
+  on 7 of 13 sites where every other local method failed.
+- `firecrawl scrape`: uses credits; refuses some sites (LinkedIn).
