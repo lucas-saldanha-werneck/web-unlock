@@ -20,7 +20,7 @@ HERE="$(cd "$(dirname "$_self")" && pwd)"; SKILL="$(dirname "$HERE")"
 . "$SKILL/lib/config.sh"
 # Only the server settings, kept in this script: no API key is loaded here.
 wu_load_env local WEB_UNLOCK_REMOTE WEB_UNLOCK_REMOTE_RUN WEB_UNLOCK_REMOTE_PROXY WEB_UNLOCK_PASS_BUDGET \
-  WEB_UNLOCK_IP_ECHO_URL WEB_UNLOCK_REMOTE_DOCKER WEB_UNLOCK_REMOTE_DNS WEB_UNLOCK_REMOTE_TZ WEB_UNLOCK_TMP
+  WEB_UNLOCK_IP_ECHO_URL WEB_UNLOCK_REMOTE_DOCKER WEB_UNLOCK_REMOTE_DNS WEB_UNLOCK_REMOTE_TZ WEB_UNLOCK_REMOTE_BUILD WEB_UNLOCK_TMP
 # shellcheck source=../lib/remote.sh
 . "$SKILL/lib/remote.sh"
 
@@ -95,11 +95,18 @@ EOF
     *[!A-Za-z0-9_/+-]*|/*|*..*) echo "REFUSED: WEB_UNLOCK_REMOTE_TZ must be a time zone name such as Europe/Berlin"; exit 1;;
     *) TZOPT="-e TZ=$TZV";;
   esac
+  # Command on the server that builds an image, called as: <command> <image:tag> <folder>. Empty = "docker build -t".
+  # Lets a busy server hand the build to another machine (for example a script that builds elsewhere and loads it).
+  BLD="${WEB_UNLOCK_REMOTE_BUILD:-}"
+  case "$BLD" in
+    *[!A-Za-z0-9\ ._/=-]*|-*) echo "REFUSED: WEB_UNLOCK_REMOTE_BUILD must be a plain command with options (letters, digits, space . _ / = -)"; exit 1;;
+  esac
   {
     printf '{\nset -u\numask 022\n'
     printf 'D=%s\n' "$(wu_squote "$DOCKER")"
     printf 'DNSOPT=%s\n' "$(wu_squote "$DNSOPT")"
     printf 'TZOPT=%s\n' "$(wu_squote "$TZOPT")"
+    printf 'BLD=%s\n' "$(wu_squote "$BLD")"
     printf 'd=$(mktemp -d) || exit 1\n'
     printf "trap 'rm -rf \"\$d\"' EXIT\n"
     printf 'mkdir -p "$d/runner" "$d/chrome"\n'
@@ -107,10 +114,11 @@ EOF
     [ "$CHROME" = 1 ] && files chrome remote/chrome/Dockerfile remote/chrome/entrypoint.sh
     cat <<'EOF'
 command -v ${D%% *} >/dev/null 2>&1 || { echo "FAILED: docker not found on the server"; exit 1; }
+wu_build() { if [ -n "$BLD" ]; then $BLD "$1" "$2"; else $D build -t "$1" "$2"; fi; }
 $D network inspect web-unlock-net >/dev/null 2>&1 || $D network create --driver bridge \
   --opt com.docker.network.bridge.name=wu-br0 --opt com.docker.network.bridge.enable_icc=false web-unlock-net >/dev/null || exit 1
 $D volume create web-unlock-lock >/dev/null || exit 1
-$D build -t web-unlock-runner:latest "$d/runner" || exit 1
+wu_build web-unlock-runner:latest "$d/runner" || exit 1
 $D rm -f web-unlock-runner >/dev/null 2>&1
 $D run -d --name web-unlock-runner --network web-unlock-net --restart unless-stopped $DNSOPT \
   --memory=1g --memory-swap=1g --pids-limit 256 --shm-size=256m --tmpfs /tmp:size=256m \
@@ -121,7 +129,7 @@ EOF
     if [ "$CHROME" = 1 ]; then
       printf 'PX=%s\n' "$(wu_squote "$PX")"
       cat <<'EOF'
-$D build -t web-unlock-chrome:latest "$d/chrome" || exit 1
+wu_build web-unlock-chrome:latest "$d/chrome" || exit 1
 $D volume create web-unlock-chrome-profile >/dev/null || exit 1
 $D rm -f web-unlock-chrome >/dev/null 2>&1
 $D create --name web-unlock-chrome --network web-unlock-net --restart no $DNSOPT \
