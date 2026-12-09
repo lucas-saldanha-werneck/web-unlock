@@ -2,6 +2,13 @@
 
 All notable changes to this plugin. Versions follow `.claude-plugin/plugin.json`.
 
+## 0.5.1 (2026-12-09)
+
+- New option `WEB_UNLOCK_REMOTE_BUILD`: a command on the server that builds the images of `remote.sh setup --docker`,
+  called as `<command> <image:tag> <folder>`. Empty (the default) keeps `docker build -t`. For a server short on
+  memory, a script there can build on another machine and load the image back. Anything but letters, digits and
+  `space . _ / = -` is refused before ssh.
+
 ## 0.5.0 (2026-12-06)
 
 Shorter skill, same behaviour. The SKILL.md went from 16,047 to about 10,300 characters: the Purpose, Instructions, Prerequisites, Limitations, Troubleshooting and Examples sections repeated the body and are gone, and the server-mode details, cascade timings and per-rung switches moved to `references/server-mode.md`, which the skill loads only when it needs them. No script changed.
