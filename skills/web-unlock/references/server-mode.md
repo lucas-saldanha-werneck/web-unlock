@@ -35,7 +35,8 @@ DataDome and Cloudflare WAF IP blocks fail every local rung: they go to L2.
   `WEB_UNLOCK_NO_FIRECRAWL_LOCAL=1`. The rung sets `FIRECRAWL_CLOUD=off`: without it, Firecrawl Local sends a page
   that will not load to Firecrawl Cloud. Measured 2026-12-10 on a 118-URL server list (datacenter IP): 74 pages
   read, about the level of Moli (74); through a Brazilian tunnel 80, the level of curl_cffi. It adds almost nothing
-  to the ladder (1 of 118 sites that nothing before Scrapling read); it is here for being light (about 1 s per
+  to the ladder (1 of the 118 hosts, a Mercado Livre list, that none of the 2026-12-03 methods up to Scrapling read;
+  the other 33 it missed were read by one of them); it is here for being light (about 1 s per
   page, 11 MB idle, up to 1 GB with Chrome) and because it also crawls (`firecrawl-local crawl <url> --limit 50`,
   50 pages in 2 to 4 s). Not for crawling through the ladder: `fetch.sh` reads one URL.
 - Scrapling: `scrapling extract fetch <url> <file.md> --solve-cloudflare`; free, local, passes Cloudflare
