@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # web-unlock: read a public page through a cascade of layers, moving up only when the detector says BLOCKED.
 #   L0 http (plain curl -> curl_cffi with a Chrome TLS identity, if the python found can import it)
-#   L1 render (oc, if installed -> r.jina.ai -> Lightpanda -> Moli -> Obscura, each if installed
+#   L1 render (oc, if installed -> r.jina.ai -> Lightpanda -> Moli -> Obscura -> Firecrawl Local, each if installed
 #              -> Scrapling headless -> Scrapling with a visible window, only when WEB_UNLOCK_HEADFUL=1 and a display exists -> Firecrawl, if installed)
-#   Optional rungs: binaries come from PATH or WEB_UNLOCK_LIGHTPANDA / WEB_UNLOCK_MOLI / WEB_UNLOCK_OBSCURA;
-#   WEB_UNLOCK_NO_<CURL_CFFI|OC|LIGHTPANDA|MOLI|OBSCURA|SCRAPLING|FIRECRAWL>=1 turns a rung off; WEB_UNLOCK_HEADFUL=1 turns the visible-window Scrapling rung ON (off by default).
+#   Optional rungs: binaries come from PATH or WEB_UNLOCK_LIGHTPANDA / WEB_UNLOCK_MOLI / WEB_UNLOCK_OBSCURA / WEB_UNLOCK_FIRECRAWL_LOCAL;
+#   WEB_UNLOCK_NO_<CURL_CFFI|OC|LIGHTPANDA|MOLI|OBSCURA|FIRECRAWL_LOCAL|SCRAPLING|FIRECRAWL>=1 turns a rung off; WEB_UNLOCK_HEADFUL=1 turns the visible-window Scrapling rung ON (off by default).
 #   A BLOCKED line ends with "| skipped: ..." naming each rung that did not run and why.
 #   L2 unlock (a known route from sites.json -> Bright Data Web Unlocker, if keys are set)
 # Usage: fetch.sh <url> [-o output] [--start L0|L1|L2] [--stop L0|L1|L2]
@@ -289,7 +289,7 @@ print(r.status_code)
 fi
 
 # L1: render. oc (only-cli, free, local, Chrome TLS identity; if installed), then r.jina.ai (free), then the optional
-# local engines (Lightpanda, Moli, Obscura), then Scrapling headless and with a visible window (free, local),
+# local engines (Lightpanda, Moli, Obscura, Firecrawl Local), then Scrapling headless and with a visible window (free, local),
 # then Firecrawl (paid credits). Every optional rung that does not run is named in the BLOCKED line.
 if ge L1 "$START" && ge "$STOP" L1; then
   if [ "${WEB_UNLOCK_NO_OC:-0}" = 1 ]; then skip oc "WEB_UNLOCK_NO_OC=1"
@@ -344,6 +344,19 @@ if ge L1 "$START" && ge "$STOP" L1; then
     LAST=L1-obscura; f="$WORK/L1.obscura.html"; rm -f "$f"; rt=$(cap "$RUNG_TIMEOUT")
     ${TO:+$TO $rt} "$OBB" fetch --stealth --dump html --timeout $((rt - 5)) -q --user-agent "$UA" "$URL" >"$f" 2>"$WORK/obscura.err" 9>&- || true
     if [ -s "$f" ] && check "$f"; then dst="$(html_dst)"; deliver "$f" "$dst"; echo "OK L1-obscura $dst $(size "$f")"; exit 0; fi
+  fi
+
+  # Firecrawl Local (the free Rust build, `cargo install firecrawl-local`): FIRECRAWL_CLOUD=off so a page that will
+  # not load here is never sent to Firecrawl Cloud behind your back. Needs Chrome/Chromium for JavaScript pages.
+  if [ "${WEB_UNLOCK_NO_FIRECRAWL_LOCAL:-0}" = 1 ]; then skip firecrawl-local "WEB_UNLOCK_NO_FIRECRAWL_LOCAL=1"
+  elif [ -n "$_WU_PROXY" ]; then skip firecrawl-local "$PROXY_ONLY"
+  elif out_of_time; then skip firecrawl-local "pass time budget used up"
+  elif ! FLB="$(opt_bin firecrawl-local "${WEB_UNLOCK_FIRECRAWL_LOCAL:-}")" || [ -z "$FLB" ]; then skip firecrawl-local "not installed (PATH or WEB_UNLOCK_FIRECRAWL_LOCAL)"
+  elif ! browser_slot; then skip firecrawl-local "$SLOT_BUSY"
+  else
+    LAST=L1-firecrawl-local; f="$WORK/L1.fcl.md"; rm -f "$f"; rt=$(cap "$RUNG_TIMEOUT")
+    FIRECRAWL_CLOUD=off ${TO:+$TO $rt} "$FLB" scrape "$URL" --markdown --public-only --timeout $(( (rt - 5) * 1000 )) >"$f" 2>"$WORK/fcl.err" 9>&- || true
+    if [ -s "$f" ] && check "$f"; then deliver "$f" "$OUT"; echo "OK L1-firecrawl-local $OUT $(size "$f")"; exit 0; fi
   fi
 
   if [ "${WEB_UNLOCK_NO_SCRAPLING:-0}" = 1 ]; then skip scrapling "WEB_UNLOCK_NO_SCRAPLING=1"; skip "headed Scrapling" "WEB_UNLOCK_NO_SCRAPLING=1"

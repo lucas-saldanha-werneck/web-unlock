@@ -66,7 +66,7 @@ it in `sites.json` and never tell the user the site blocks. Server mode (only if
 | | Layer | Tool |
 |---|---|---|
 | A | L0 http | `curl -s -o` with a browser user agent (`curl_cffi` with Chrome TLS when it imports) |
-| B | L1 render | `oc raw <url>` first (exit 2 = no readable text: move on), then `r.jina.ai` (**"Warning: Target URL returned error NNN" is a block**, not content), then the local engines Lightpanda, Moli, Obscura if installed |
+| B | L1 render | `oc raw <url>` first (exit 2 = no readable text: move on), then `r.jina.ai` (**"Warning: Target URL returned error NNN" is a block**, not content), then the local engines Lightpanda, Moli, Obscura, Firecrawl Local if installed |
 | B1 | L1 stealth, local (if installed) | Scrapling: `scrapling extract fetch <url> <file.md> --solve-cloudflare`. Free; passes Cloudflare Turnstile and interstitials. Try it **before** paid services. Visible window only with `WEB_UNLOCK_HEADFUL=1`, so no window opens unasked |
 | B2 | L1 render, paid (if installed) | `firecrawl scrape`. Uses credits; refuses some sites (LinkedIn) |
 | B3 | Local stealth browsers (if installed) | PinchTab, Camoufox or a patched Playwright, **headed**. For another fingerprint or a page that needs clicks |

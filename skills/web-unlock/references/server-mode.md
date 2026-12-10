@@ -20,7 +20,7 @@ user the site blocks.
   another key, write `via` on the target entry. Never write `via` or any route from a `FAILED ... (infra)` line.
 
 ## Cascade rungs (`fetch.sh`)
-Order: curl -> curl_cffi -> oc -> r.jina.ai -> Lightpanda -> Moli -> Obscura -> Scrapling headless -> Scrapling
+Order: curl -> curl_cffi -> oc -> r.jina.ai -> Lightpanda -> Moli -> Obscura -> Firecrawl Local -> Scrapling headless -> Scrapling
 with a visible window (opt-in) -> Firecrawl -> L2. Measured 2026-12-03 on 155 reachable sites: curl 65,
 curl_cffi 94, r.jina.ai 100, Lightpanda 93, Moli 97, Obscura 106, real Chrome 109, Scrapling headless 111.
 DataDome and Cloudflare WAF IP blocks fail every local rung: they go to L2.
@@ -30,6 +30,14 @@ DataDome and Cloudflare WAF IP blocks fail every local rung: they go to L2.
   r.jina.ai got the challenge page.
 - `lightpanda fetch --dump markdown` (sends no User-Agent), `moli fetch`, `obscura fetch`: binaries from `PATH`
   or `WEB_UNLOCK_LIGHTPANDA` / `_MOLI` / `_OBSCURA`; each off with `WEB_UNLOCK_NO_<NAME>=1`.
+- `firecrawl-local scrape <url> --markdown --public-only` (`cargo install firecrawl-local`, Rust; needs Chrome or
+  Chromium on the machine for JavaScript pages): binary from `PATH` or `WEB_UNLOCK_FIRECRAWL_LOCAL`, off with
+  `WEB_UNLOCK_NO_FIRECRAWL_LOCAL=1`. The rung sets `FIRECRAWL_CLOUD=off`: without it, Firecrawl Local sends a page
+  that will not load to Firecrawl Cloud. Measured 2026-12-10 on a 118-URL server list (datacenter IP): 74 pages
+  read, about the level of Moli (74); through a Brazilian tunnel 80, the level of curl_cffi. It adds almost nothing
+  to the ladder (1 of 118 sites that nothing before Scrapling read); it is here for being light (about 1 s per
+  page, 11 MB idle, up to 1 GB with Chrome) and because it also crawls (`firecrawl-local crawl <url> --limit 50`,
+  50 pages in 2 to 4 s). Not for crawling through the ladder: `fetch.sh` reads one URL.
 - Scrapling: `scrapling extract fetch <url> <file.md> --solve-cloudflare`; free, local, passes Cloudflare
   Turnstile and interstitials with a spoofed TLS fingerprint; try it before paid services. If it asks for a
   browser install, run `scrapling install --force`. With `WEB_UNLOCK_HEADFUL=1` (macOS, or `DISPLAY` /
