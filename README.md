@@ -163,6 +163,27 @@ Keys read from the env file, each optional: `EXA_API_KEY`, `SERPER_API_KEY`, `JI
 `BRIGHTDATA_API_KEY` + `BRIGHTDATA_UNLOCKER_ZONE`. Keep the file out of any repo (`chmod 600`).
 
 
+## Crawl a whole site
+
+`fetch.sh` reads one URL. To save every page of a site (docs, a catalog, a blog) as markdown, use
+[Firecrawl Local](https://github.com/firecrawl/firecrawl/tree/main/apps/local) directly; web-unlock does not wrap it:
+
+```bash
+FIRECRAWL_CLOUD=off firecrawl-local crawl https://docs.example.com --limit 50 --out ./pages --public-only
+```
+
+One `.md` file per page lands in `./pages`. `--max-depth`, `--include` / `--exclude` (path regexes) and
+`--entire-domain` narrow or widen it; it reads `robots.txt`. Always set `FIRECRAWL_CLOUD=off`, or pages that fail
+locally are sent to Firecrawl Cloud. Measured 2026-12-10 on a 4-core VPS: 50 pages in 2 to 5 s, 15 to 230 MB peak;
+10 JavaScript pages with Chromium forced (`--browser always`) took 8 s and 540 MB.
+
+On a server, run it as a throwaway container so nothing stays running: build `cargo install firecrawl-local`
+without LTO (`CARGO_PROFILE_RELEASE_LTO=false`; the LTO build ran out of memory on an 8 GB machine) onto
+`debian:bookworm-slim` with `chromium`, and run it as a non-root user (Chromium refuses root) with
+`--security-opt seccomp=<Playwright's seccomp_profile.json>` (Chromium's sandbox needs `clone`, `setns` and
+`unshare`; do not use `seccomp=unconfined`). A proxy in `HTTPS_PROXY` covers only the plain fetches: Chromium
+inside Firecrawl Local goes out through its own guard and ignores it, so through a proxy use `--browser never`.
+
 ## Optional: run the ladder on your own server
 
 If you set nothing, nothing changes: `fetch.sh` works on your computer exactly as described above, with no new

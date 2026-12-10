@@ -73,6 +73,8 @@ it in `sites.json` and never tell the user the site blocks. Server mode (only if
 | C | L2 unlock | the route from `sites.json` (a site-specific scraper or API), or Bright Data Web Unlocker (`BRIGHTDATA_API_KEY` + `BRIGHTDATA_UNLOCKER_ZONE`) |
 | D | Cloud browser (if you have a key) | Kernel, Browser Use or similar: stealth and proxy in the cloud |
 
+Whole site, not one page: `firecrawl-local crawl` (Firecrawl Local), see "Crawl a whole site" in `references/server-mode.md`.
+
 **Scrapling's boundary:** it passes **Cloudflare**, it does **not** solve captchas (reCAPTCHA, hCaptcha,
 GeeTest), and it is not for logged-in sites. Those go to P3.
 

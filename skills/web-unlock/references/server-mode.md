@@ -37,11 +37,20 @@ DataDome and Cloudflare WAF IP blocks fail every local rung: they go to L2.
   read, about the level of Moli (74); through a Brazilian tunnel 80, the level of curl_cffi. It adds almost nothing
   to the ladder (1 of the 118 hosts, a Mercado Livre list, that none of the 2026-12-03 methods up to Scrapling read;
   the other 33 it missed were read by one of them); it is here for being light (about 1 s per
-  page, 11 MB idle, up to 1 GB with Chrome) and because it also crawls (`firecrawl-local crawl <url> --limit 50`,
-  50 pages in 2 to 4 s). Not for crawling through the ladder: `fetch.sh` reads one URL.
+  page, 11 MB idle, up to 1 GB with Chrome) and because it also crawls. Not for crawling through the ladder:
+  `fetch.sh` reads one URL; see "Crawl a whole site" below.
 - Scrapling: `scrapling extract fetch <url> <file.md> --solve-cloudflare`; free, local, passes Cloudflare
   Turnstile and interstitials with a spoofed TLS fingerprint; try it before paid services. If it asks for a
   browser install, run `scrapling install --force`. With `WEB_UNLOCK_HEADFUL=1` (macOS, or `DISPLAY` /
   `WAYLAND_DISPLAY` set) it adds `--no-headless`: a window opens for a few seconds; passed Turnstile / Imperva
   on 7 of 13 sites where every other local method failed.
 - `firecrawl scrape`: uses credits; refuses some sites (LinkedIn).
+
+## Crawl a whole site
+`FIRECRAWL_CLOUD=off firecrawl-local crawl <url> --limit 50 --out <dir> --public-only` saves one markdown file
+per page (`--max-depth`, `--include` / `--exclude` path regexes, `--entire-domain`; it reads `robots.txt`).
+Measured 2026-12-10 on a 4-core VPS: 50 pages in 2 to 5 s, 15 to 230 MB peak; 10 pages with `--browser always`
+8 s and 540 MB. In a container: non-root user (Chromium refuses root), Playwright's seccomp profile (not
+`unconfined`), build without LTO. `HTTPS_PROXY` covers only plain fetches: Chromium inside Firecrawl Local
+ignores it, so through a proxy pass `--browser never`. If the user's own rules name a crawl command on their
+server, use that.
