@@ -145,6 +145,14 @@ if ge L1 "$START" && ge "$STOP" L1; then
     ${TO:+$TO $RUNG_TIMEOUT} "$OBB" fetch --stealth --dump html --timeout $((RUNG_TIMEOUT - 5)) -q --user-agent "$UA" "$URL" >"$f" 2>"$WORK/obscura.err" || true
     if [ -s "$f" ] && check "$f"; then deliver "$f" "$OUT"; echo "OK L1-obscura $OUT $(size "$f")"; exit 0; fi
   fi
+  # Firecrawl Local
+  if [ "${WEB_UNLOCK_NO_FIRECRAWL_LOCAL:-0}" = 1 ]; then skip firecrawl-local "WEB_UNLOCK_NO_FIRECRAWL_LOCAL=1"
+  elif ! FLB="$(opt_bin firecrawl-local "${WEB_UNLOCK_FIRECRAWL_LOCAL:-}")" || [ -z "$FLB" ]; then skip firecrawl-local "not installed (PATH or WEB_UNLOCK_FIRECRAWL_LOCAL)"
+  else
+    LAST=L1-firecrawl-local; f="$WORK/L1.fcl.md"; rm -f "$f"
+    FIRECRAWL_CLOUD=off ${TO:+$TO $RUNG_TIMEOUT} "$FLB" scrape "$URL" --markdown --public-only --timeout $(( (RUNG_TIMEOUT - 5) * 1000 )) >"$f" 2>"$WORK/fcl.err" || true
+    if [ -s "$f" ] && check "$f"; then deliver "$f" "$OUT"; echo "OK L1-firecrawl-local $OUT $(size "$f")"; exit 0; fi
+  fi
 
   if [ "${WEB_UNLOCK_NO_SCRAPLING:-0}" = 1 ]; then skip scrapling "WEB_UNLOCK_NO_SCRAPLING=1"; skip "headed Scrapling" "WEB_UNLOCK_NO_SCRAPLING=1"
   elif ! command -v scrapling >/dev/null; then skip scrapling "not installed"; skip "headed Scrapling" "not installed"

@@ -2,6 +2,15 @@
 
 All notable changes to this plugin. Versions follow `.claude-plugin/plugin.json`.
 
+## 0.5.2 (2026-12-10)
+
+- New optional L1 rung: Firecrawl Local (`firecrawl-local`, the free Rust build of Firecrawl), after Obscura and
+  before Scrapling. Binary from `PATH` or `WEB_UNLOCK_FIRECRAWL_LOCAL`; off with `WEB_UNLOCK_NO_FIRECRAWL_LOCAL=1`;
+  skipped and named in the BLOCKED line when not installed. It runs with `FIRECRAWL_CLOUD=off` so it never falls
+  back to Firecrawl Cloud. Measured on the server list of 118 URLs: 74 read directly, 80 through a tunnel.
+- Docs: "Crawl a whole site" (README and `references/server-mode.md`): `firecrawl-local crawl` for saving a whole
+  site as markdown, how to run it in a container on a server, and that Chromium inside it ignores `HTTPS_PROXY`.
+
 ## 0.5.1 (2026-12-09)
 
 - New option `WEB_UNLOCK_REMOTE_BUILD`: a command on the server that builds the images of `remote.sh setup --docker`,

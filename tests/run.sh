@@ -211,6 +211,18 @@ for tool in lightpanda moli obscura; do
   out=$(env "WEB_UNLOCK_$up=$T/$tool.fake" "FAKE_${up}_BODY=$GOODMD" FAKE_L0_BODY="$CF" FAKE_JINA_BODY="$RTE" PATH="$P" bash "$SK/bin/fetch.sh" https://blocked.example.com/opt); rc=$?
   [ $rc -eq 0 ] && [[ "$out" == "OK L1-$tool "* ]] && pass "WEB_UNLOCK_$up points to the $tool binary" || fail "override $tool" "$out"
 done
+# Firecrawl Local: the binary is `firecrawl-local`, so the loop above (name = variable) does not cover it. The fake
+# prints a good page and records its arguments and FIRECRAWL_CLOUD.
+printf '#!/bin/sh\necho "$FIRECRAWL_CLOUD $@" > "$FAKE_ARGS"\ncat "$FAKE_BODY"\n' > "$SB/firecrawl-local"; chmod +x "$SB/firecrawl-local"
+: > "$T/fcl.args"
+out=$(env FAKE_ARGS="$T/fcl.args" FAKE_BODY="$GOODMD" FAKE_L0_BODY="$CF" FAKE_JINA_BODY="$RTE" PATH="$P" bash "$SK/bin/fetch.sh" https://blocked.example.com/fcl); rc=$?
+[ $rc -eq 0 ] && [[ "$out" == "OK L1-firecrawl-local "* ]] && grep -q '^off scrape https://blocked.example.com/fcl --markdown --public-only --timeout 55000' "$T/fcl.args" \
+  && pass "firecrawl-local on PATH answers after the reader is blocked, with FIRECRAWL_CLOUD=off and the rung timeout" || fail "L1 firecrawl-local" "$out | $(cat "$T/fcl.args")"
+out=$(env WEB_UNLOCK_NO_FIRECRAWL_LOCAL=1 FAKE_ARGS="$T/fcl.args" FAKE_BODY="$GOODMD" FAKE_L0_BODY="$CF" FAKE_JINA_BODY="$RTE" PATH="$P" bash "$SK/bin/fetch.sh" https://blocked.example.com/fcl); rc=$?
+[ $rc -eq 2 ] && [[ "$out" == *"firecrawl-local (WEB_UNLOCK_NO_FIRECRAWL_LOCAL=1)"* ]] && pass "WEB_UNLOCK_NO_FIRECRAWL_LOCAL=1 skips firecrawl-local" || fail "no firecrawl-local" "$out"
+rm -f "$SB/firecrawl-local"
+out=$(FAKE_L0_BODY="$CF" FAKE_JINA_BODY="$RTE" fetch https://blocked.example.com/opt)
+[[ "$out" == *"firecrawl-local (not installed"* ]] && pass "missing firecrawl-local is skipped and named in the BLOCKED line" || fail "firecrawl-local skipped" "$out"
 # WEB_UNLOCK_RUNG_TIMEOUT: a bad value ("90s", "5") falls back to 60 instead of breaking the arithmetic; Moli and
 # Obscura save HTML, so the default output name gets .html. An override that is a folder is not a binary.
 printf '#!/bin/sh\necho "$@" > "$FAKE_ARGS"\ncat "$FAKE_BODY"\n' > "$SB/moli"; cp "$SB/moli" "$SB/obscura"; chmod +x "$SB/moli" "$SB/obscura"
