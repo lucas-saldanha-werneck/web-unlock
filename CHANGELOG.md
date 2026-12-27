@@ -2,6 +2,13 @@
 
 All notable changes to this plugin. Versions follow `.claude-plugin/plugin.json`.
 
+## 0.5.3 (2026-12-27)
+
+- SKILL.md and `references/block-signals.md`: test a saved page with `bin/blocked <file> --expect-page`. Without the
+  flag, a small empty JavaScript shell reads as OK (seen on 2 of 6 live pages, 4 and 7 KB of HTML).
+- SKILL.md: `cdp.mjs --text` prints to stdout, so the example now shows `> f`. Agents wrote `--text file`, which
+  saves nothing.
+
 ## 0.5.2 (2026-12-10)
 
 - New optional L1 rung: Firecrawl Local (`firecrawl-local`, the free Rust build of Firecrawl), after Obscura and

@@ -80,6 +80,11 @@ out=$("$NODE" "$SK/bin/blocked" "$T/jina-empty.md" --expect-page); rc=$?
 [ $rc -eq 2 ] && [[ "$out" == *reader-empty-content* ]] && pass "r.jina.ai reply with an empty Markdown Content -> BLOCKED" || fail "jina empty" "$out"
 out=$("$NODE" "$SK/bin/blocked" "$ROOT/tests/samples/ok-jina-real-content.md" --expect-page); rc=$?
 [ $rc -eq 0 ] && pass "r.jina.ai reply with real content still passes" || fail "jina real content" "$out"
+# 2026-12-27: a small JavaScript shell is caught only with --expect-page, so SKILL.md must show the flag.
+printf '<html><head><title>Shop</title><script src="/a.js"></script></head><body><noscript>You need to enable JavaScript to run this app.</noscript><div id="root"></div></body></html>' > "$T/small-shell.html"
+out=$("$NODE" "$SK/bin/blocked" "$T/small-shell.html" --expect-page); rc=$?
+[ $rc -eq 2 ] && [[ "$out" == *suspiciously-short* ]] && pass "small JavaScript shell -> BLOCKED with --expect-page" || fail "small shell" "$out"
+grep -qF 'bin/blocked <file> --expect-page' "$SK/SKILL.md" && pass "SKILL.md shows --expect-page" || fail "SKILL.md --expect-page" "missing"
 # 2026-12-03 false OKs: the reader's browser error as the body, a Portuguese service error page, a login redirect.
 for pair in reader-navigation-error.txt:reader-navigation-error reader-navigation-error.json:reader-navigation-error \
             pt-service-error-page.md:"error-wall (generic)" reader-login-redirect.md:reader-login-redirect; do
