@@ -99,7 +99,7 @@ automation browsers (Playwright's bundled Chromium, `agent-browser` without `--a
 | A | The site's internal API | DevTools -> Copy as cURL (or a HAR of the submit) -> replay with the same cookies | none |
 | B | **The user's own Chrome, through an extension** | OpenCLI (`opencli <platform> ...`, `opencli browser`) or Claude in Chrome (`claude --chrome`). No CDP, no webdriver flag. Claude in Chrome pauses and asks the user on captcha or login | the open Chrome |
 | C | **The user's own Chrome, through CDP** | enable `chrome://inspect/#remote-debugging` once (Chrome 144+), then `agent-browser --auto-connect open <url>`. Each new connection shows an "Allow" dialog and brings Chrome to the front: prefer B or D | the open Chrome |
-| D | **A real Chrome in its own automation profile** | `bin/chrome-real.sh start [url]`: headed Chrome in `~/.chrome-automation-profile` (EMPTY profile, its **own** logins), port **9223**, no startup window, tabs in the background. Drive it with `node bin/cdp.mjs <url> --title\|--text\|--html f`, or `connectOverCDP('http://127.0.0.1:9223')` and create tabs with `Target.createTarget {background:true}` (**not** `ctx.newPage()`, which brings Chrome to the front). `chrome-real.sh login` opens a page in front so the user signs in once by hand. `status` / `stop`. **Never copy cookies from the real profile** (Google signs the user out everywhere) | its own window, behind |
+| D | **A real Chrome in its own automation profile** | `bin/chrome-real.sh start [url]`: headed Chrome in `~/.chrome-automation-profile` (EMPTY profile, its **own** logins), port **9223**, no startup window, tabs in the background. Drive it with `node bin/cdp.mjs <url> --title\|--text > f` (stdout) or `--html f`, or `connectOverCDP('http://127.0.0.1:9223')` and create tabs with `Target.createTarget {background:true}` (**not** `ctx.newPage()`, which brings Chrome to the front). `chrome-real.sh login` opens a page in front so the user signs in once by hand. `status` / `stop`. **Never copy cookies from the real profile** (Google signs the user out everywhere) | its own window, behind |
 | E | `agent-browser` with a saved profile | **only sites WITHOUT Cloudflare**, headless | none |
 
 Close the tabs you opened when you finish (`cdp.mjs` closes its own unless `--keep`).
@@ -117,7 +117,8 @@ Never use a paid captcha-solving service on the user's own accounts.
 route D (`chrome-real.sh`) -> C = a cloud browser with stealth and proxy (needs the provider's key).
 
 > **Block signals: `references/block-signals.md`**: load it when `bin/blocked` says OK but the page looks like a
-> shell, or to add a pattern to the detector. Test any saved output with `node bin/blocked <file>`.
+> shell, or to add a pattern to the detector. Test any saved page with `node bin/blocked <file> --expect-page`
+> (without the flag, a small empty shell reads as OK).
 > Detection is text patterns: an unknown block page reads as OK.
 
 ## When you finish a web task

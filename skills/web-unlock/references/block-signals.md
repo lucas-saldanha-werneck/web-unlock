@@ -26,4 +26,4 @@ Structural:
 
 Does not count: the word "captcha" in prose.
 
-Test: `node bin/blocked <file>` prints `OK` or `BLOCKED:<reason>`. Suite: `bash tests/run.sh` from the repo root.
+Test: `node bin/blocked <file> --expect-page` prints `OK` or `BLOCKED:<reason>`. Suite: `bash tests/run.sh` from the repo root.
